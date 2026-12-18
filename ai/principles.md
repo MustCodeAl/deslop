@@ -5,7 +5,9 @@ These principles govern every code change, architecture decision, and review in 
 ## 1. Contract-First Single Source of Truth
 - Define shared schemas, enums, and Remote Procedure Call (RPC) contracts once in typed code (one shared contract/protocol module or crate).
 - Destructure wire Data-Transfer Objects (DTOs) exhaustively without wildcards (`..`) so adding a field forces compile-time updates across producers and consumers.
-- Never duplicate config defaults, endpoint lists, or raw string-keyed JSON scraping across frontend and backend handlers.
+- Never duplicate config defaults, endpoint lists, domain status vocabularies, or raw string-keyed JSON scraping across frontend and backend handlers.
+- Golden cross-language wire contract fixtures MUST be bidirectional and non-empty: capture real RPC replies on seeded non-empty records (including nested object arrays), accepted write request payloads, real captured WebSocket/SSE push frames, and a `domain_vocab` block generated directly from backend enums. Empty-DB fixtures hide decode crashes.
+- When Rust and Go share a `config.toml` file, preserve foreign config tables verbatim (`Option<toml::Table>`) so one runtime's `Config::save()` never wipes the other's sections.
 
 ## 2. Minimalism and Low Process Count
 - Prefer deleting unused code, redundant wrappers, and extra knobs over adding new abstractions or background processes.
@@ -16,11 +18,12 @@ These principles govern every code change, architecture decision, and review in 
 - Trace every data or control edge from producer through storage/transport to consumer—unit tests on isolated pieces do not prove wiring.
 - Missing optional tools must report `DEGRADED` and taint the verification receipt, never silently report `PASS`.
 - Every guardrail, check, and formal property must be proven **Able to fail**: demonstrate it fails loudly on a real broken variant before trusting a pass.
+- In Rust + Go native UI monorepos, enforce package DAG boundaries via nested `.go-arch-lint.yml`, assert Desktop/Mobile build-tag stub parity via unbuild-tagged interface contracts (`var _ PaneContract = (*Pane)(nil)`) + AST tests, keep reactive UI keys strongly typed (struct keys + monotonic revision counters, never `fmt.Sprintf("%d:%d", len(a), len(b))`), and verify SQLite/Postgres schema parity statically in unit tests.
 
 ## 4. Fail-Closed Security and Bounded Resources
 - Database, auth, and config read errors must fail closed (reject or abort instead of falling back to permissive defaults).
 - Persist secrets and config atomically via sibling temp-file write, sync, and rename—never truncate-and-write in place.
-- Bound every subprocess pipe (`wait_with_output` or dual drains), decompressor read (`.take(limit)`), queue depth, and HTTP/subprocess timeout.
+- Bound every subprocess pipe (`wait_with_output` or dual drains), subprocess deadline (`exec.CommandContext` with timeout), HTTP client timeout (`&http.Client{Timeout: ...}`), HTTP body/decompressor read (`io.LimitReader` / `.take(limit)`), and queue depth. Never run synchronous subprocess or network I/O on a UI main thread.
 
 ## 5. Cross-Platform Readiness
 - Support macOS (Apple Silicon), headless Linux servers, and Windows remote workflows cleanly without assuming interactive GUI browsers on remote hosts.

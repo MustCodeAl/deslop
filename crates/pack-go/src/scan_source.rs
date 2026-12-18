@@ -128,6 +128,42 @@ pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
             ));
         }
 
+        if code.contains("exec.Command(") {
+            findings.push(build_go_finding(
+                "GO_UNBOUNDED_EXEC_COMMAND",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
+        }
+
+        if code.contains("http.Client{") && !code.contains("Timeout:") {
+            findings.push(build_go_finding(
+                "GO_HTTP_CLIENT_NO_TIMEOUT",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
+        }
+
+        if code.contains("io.ReadAll(") && code.contains(".Body") && !code.contains("LimitReader") {
+            findings.push(build_go_finding(
+                "GO_UNBOUNDED_HTTP_READ",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
+        }
+
+        if line.in_for_loop && code.contains("time.After(") {
+            findings.push(build_go_finding(
+                "GO_TIME_AFTER_IN_LOOP",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
+        }
+
         if is_silent_recover(code) {
             findings.push(build_go_finding(
                 "GO_SILENT_RECOVER",

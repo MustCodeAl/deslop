@@ -1,4 +1,4 @@
-//! Go verification pack: 9 fast D0 static rules, `.go-arch-lint.yml` v3 boundary enforcement, and D1 Go toolchain gate.
+//! Go verification pack: 13 fast D0 static rules, `.go-arch-lint.yml` v3 boundary enforcement (root & nested monorepo modules), and D1 Go toolchain gate.
 
 pub mod arch_boundary;
 pub(crate) mod ast;
@@ -37,7 +37,9 @@ impl LanguagePack for GoPack {
     }
 
     fn detect(&self, root: &Path) -> bool {
-        root.join("go.mod").is_file() || root.join("go.work").is_file()
+        root.join("go.mod").is_file()
+            || root.join("go.work").is_file()
+            || !build_gate::discover_go_module_roots(root).is_empty()
     }
 
     fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {

@@ -4,7 +4,7 @@ use core_contract::types::RuleProbe;
 
 const ARCH_YML: &str = "version: 3\nworkdir: internal\ncomponents:\n  domain:\n    in: domain\n  infra:\n    in: infra\ndeps:\n  domain:\n    mayDependOn: []\n  infra:\n    mayDependOn:\n      - domain\n";
 
-/// Able-to-fail probes covering all 9 Go D0 rules.
+/// Able-to-fail probes covering all 13 Go D0 rules.
 pub const GO_PROBES: &[RuleProbe] = &[
     RuleProbe {
         rule_id: "GO_IGNORED_ERROR",
@@ -92,6 +92,50 @@ pub const GO_PROBES: &[RuleProbe] = &[
         good_files: &[(
             "pkg/safe/recover.go",
             "package safe\nfunc Guard(onErr func(any)) {\n  defer func() {\n    if r := recover(); r != nil { onErr(r) }\n  }()\n}\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "GO_UNBOUNDED_EXEC_COMMAND",
+        bad_files: &[(
+            "pkg/git/status.go",
+            "package git\nimport \"os/exec\"\nfunc Status() ([]byte, error) { return exec.Command(\"git\", \"status\").Output() }\n",
+        )],
+        good_files: &[(
+            "pkg/git/status.go",
+            "package git\nimport (\n  \"context\"\n  \"os/exec\"\n)\nfunc Status(ctx context.Context) ([]byte, error) { return exec.CommandContext(ctx, \"git\", \"status\").Output() }\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "GO_HTTP_CLIENT_NO_TIMEOUT",
+        bad_files: &[(
+            "pkg/net/client.go",
+            "package netclient\nimport \"net/http\"\nfunc New() *http.Client { return &http.Client{} }\n",
+        )],
+        good_files: &[(
+            "pkg/net/client.go",
+            "package netclient\nimport (\n  \"net/http\"\n  \"time\"\n)\nfunc New() *http.Client { return &http.Client{Timeout: 10 * time.Second} }\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "GO_UNBOUNDED_HTTP_READ",
+        bad_files: &[(
+            "pkg/net/read.go",
+            "package netclient\nimport (\n  \"io\"\n  \"net/http\"\n)\nfunc Read(resp *http.Response) ([]byte, error) { return io.ReadAll(resp.Body) }\n",
+        )],
+        good_files: &[(
+            "pkg/net/read.go",
+            "package netclient\nimport (\n  \"io\"\n  \"net/http\"\n)\nfunc Read(resp *http.Response) ([]byte, error) { return io.ReadAll(io.LimitReader(resp.Body, 4<<20)) }\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "GO_TIME_AFTER_IN_LOOP",
+        bad_files: &[(
+            "pkg/worker/tick.go",
+            "package worker\nimport \"time\"\nfunc Poll(ch <-chan int) {\n  for {\n    select {\n    case <-ch:\n    case <-time.After(time.Second):\n    }\n  }\n}\n",
+        )],
+        good_files: &[(
+            "pkg/worker/tick.go",
+            "package worker\nimport \"time\"\nfunc Poll(ch <-chan int) {\n  t := time.NewTimer(time.Second)\n  defer t.Stop()\n  for {\n    select {\n    case <-ch:\n    case <-t.C:\n    }\n  }\n}\n",
         )],
     },
     RuleProbe {

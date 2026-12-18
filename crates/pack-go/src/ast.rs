@@ -165,6 +165,9 @@ impl GoAstVisitor<'_> {
             "call_expression" => {
                 self.check_call(node);
             }
+            "composite_literal" => {
+                self.check_composite_literal(node);
+            }
             _ => {}
         }
         self.visit_children(node);
@@ -237,6 +240,22 @@ impl GoAstVisitor<'_> {
             self.emit("GO_HTTP_DEFAULT_CLIENT", node);
         }
 
+        if func_text == "exec.Command" {
+            self.emit("GO_UNBOUNDED_EXEC_COMMAND", node);
+        }
+
+        if self.for_loop_depth > 0 && func_text == "time.After" {
+            self.emit("GO_TIME_AFTER_IN_LOOP", node);
+        }
+
+        if func_text == "io.ReadAll"
+            && node
+                .child_by_field_name("arguments")
+                .is_some_and(|args| is_unbounded_http_body_arg(args, self.bytes))
+        {
+            self.emit("GO_UNBOUNDED_HTTP_READ", node);
+        }
+
         let field_name = if func.kind() == "selector_expression" {
             func.child_by_field_name("field")
                 .map(|f| node_text(f, self.bytes))
@@ -272,6 +291,48 @@ impl GoAstVisitor<'_> {
             }
         }
     }
+
+    fn check_composite_literal(&mut self, node: Node<'_>) {
+        let Some(ty) = node.child_by_field_name("type") else {
+            return;
+        };
+        if node_text(ty, self.bytes) != "http.Client" {
+            return;
+        }
+        let Some(body) = node.child_by_field_name("body") else {
+            self.emit("GO_HTTP_CLIENT_NO_TIMEOUT", node);
+            return;
+        };
+        if !composite_literal_has_field(body, self.bytes, "Timeout") {
+            self.emit("GO_HTTP_CLIENT_NO_TIMEOUT", node);
+        }
+    }
+}
+
+fn composite_literal_has_field(body: Node<'_>, bytes: &[u8], want: &str) -> bool {
+    let mut cursor = body.walk();
+    for child in body.named_children(&mut cursor) {
+        if child.kind() == "keyed_element"
+            && let Some(key) = child.named_child(0)
+            && key.utf8_text(bytes).unwrap_or("").trim() == want
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_unbounded_http_body_arg(args: Node<'_>, bytes: &[u8]) -> bool {
+    let mut cursor = args.walk();
+    for arg in args.named_children(&mut cursor) {
+        if arg.kind() == "selector_expression"
+            && let Some(field) = arg.child_by_field_name("field")
+            && field.utf8_text(bytes).unwrap_or("") == "Body"
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn node_text<'src>(node: Node<'_>, bytes: &'src [u8]) -> &'src str {

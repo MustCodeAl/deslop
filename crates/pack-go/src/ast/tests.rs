@@ -75,6 +75,60 @@ func Run(c *exec.Cmd) {
 }
 
 #[test]
+fn ast_detects_unbounded_exec_http_timeout_body_read_and_time_after_in_loop() {
+    let src = "\
+package netops
+import (
+    \"context\"
+    \"io\"
+    \"net/http\"
+    \"os/exec\"
+    \"time\"
+)
+func Bad(resp *http.Response, ch <-chan int) {
+    _ = exec.Command(\"git\", \"status\")
+    c := &http.Client{}
+    _, _ = io.ReadAll(resp.Body)
+    for {
+        select {
+        case <-ch:
+        case <-time.After(time.Second):
+        }
+    }
+    _ = c
+}
+func Good(ctx context.Context, resp *http.Response) ([]byte, error) {
+    cmd := exec.CommandContext(ctx, \"git\", \"status\")
+    c := &http.Client{Timeout: 5 * time.Second}
+    _ = cmd
+    _ = c
+    return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+}
+";
+    let hits = scan_go_src("pkg/netops/ops.go", src);
+    let ids: Vec<&str> = hits.iter().map(|f| f.rule_id.as_str()).collect();
+    assert!(ids.contains(&"GO_UNBOUNDED_EXEC_COMMAND"), "hits: {ids:?}");
+    assert!(ids.contains(&"GO_HTTP_CLIENT_NO_TIMEOUT"), "hits: {ids:?}");
+    assert!(ids.contains(&"GO_UNBOUNDED_HTTP_READ"), "hits: {ids:?}");
+    assert!(ids.contains(&"GO_TIME_AFTER_IN_LOOP"), "hits: {ids:?}");
+    // Good() must not trigger any of the 4 new rules.
+    assert_eq!(
+        hits.iter()
+            .filter(|f| f.line >= 21
+                && matches!(
+                    f.rule_id.as_str(),
+                    "GO_UNBOUNDED_EXEC_COMMAND"
+                        | "GO_HTTP_CLIENT_NO_TIMEOUT"
+                        | "GO_UNBOUNDED_HTTP_READ"
+                        | "GO_TIME_AFTER_IN_LOOP"
+                ))
+            .count(),
+        0,
+        "unexpected false positive in Good(): {hits:?}"
+    );
+}
+
+#[test]
 fn ast_falls_back_to_lexical_when_go_syntax_is_invalid() {
     let broken = "package bad\nfunc Broken( {\n    panic(\"boom\")\n";
     let file = new_scanned_file(

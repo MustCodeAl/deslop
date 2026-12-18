@@ -1,6 +1,7 @@
 //! Post-build D1 Go verification steps (`gofmt`, `go vet`, `go test -race`, `golangci-lint`, `go-arch-lint`, `govulncheck`).
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use core_contract::types::{Layer, Status, StepResult};
 use core_io::{probe_tool, run_command_bounded};
@@ -8,10 +9,64 @@ use core_runner::pack::{FailFastMode, GateContext, missing_tool_step};
 
 const STEP_TIMEOUT_MS: u64 = 180_000;
 
-/// Runs Go D1 checks honoring `--skip` and `--fail-fast`.
+/// Discovers Go module roots (`go.mod`) at `root` or up to 3 levels deep in monorepos
+/// (skipping `archive`, `target`, `node_modules`, `vendor`, `third_party`, hidden dirs).
+#[must_use]
+pub fn discover_go_module_roots(root: &Path) -> Vec<PathBuf> {
+    if root.join("go.mod").is_file() {
+        return vec![root.to_path_buf()];
+    }
+    let mut found = Vec::new();
+    collect_nested_go_mods(root, 0, &mut found);
+    found.sort();
+    found
+}
+
+fn collect_nested_go_mods(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 3 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if path.is_dir() {
+            if name_str.starts_with('.')
+                || matches!(
+                    name_str.as_ref(),
+                    "archive"
+                        | "target"
+                        | "node_modules"
+                        | "vendor"
+                        | "third_party"
+                        | "build"
+                        | "dist"
+                )
+            {
+                continue;
+            }
+            if path.join("go.mod").is_file() {
+                out.push(path);
+            } else {
+                collect_nested_go_mods(&path, depth + 1, out);
+            }
+        }
+    }
+}
+
+/// Runs Go D1 checks across root or discovered monorepo Go modules honoring `--skip` and `--fail-fast`.
 #[must_use]
 pub fn run_go_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
-    type GoStepFn = fn(&GateContext<'_>) -> StepResult;
+    let mod_roots = discover_go_module_roots(ctx.root);
+    let targets: Vec<PathBuf> = if mod_roots.is_empty() {
+        vec![ctx.root.to_path_buf()]
+    } else {
+        mod_roots
+    };
+    type GoStepFn = fn(&Path) -> StepResult;
     let planned: &[(&str, GoStepFn)] = &[
         ("go_fmt", run_gofmt_step),
         ("go_vet", run_govet_step),
@@ -22,27 +77,35 @@ pub fn run_go_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
     ];
 
     let mut steps = Vec::new();
-    for (name, func) in planned {
-        if ctx.skip_steps.iter().any(|s| s == name) {
-            continue;
-        }
-        let res = func(ctx);
-        let failed = res.status == Status::Fail;
-        steps.push(res);
-        if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
-            break;
+    for mod_root in &targets {
+        let suffix = mod_root
+            .strip_prefix(ctx.root)
+            .ok()
+            .and_then(|p| p.to_str())
+            .filter(|s| !s.is_empty());
+        for (name, func) in planned {
+            if ctx.skip_steps.iter().any(|s| s == name) {
+                continue;
+            }
+            let mut res = func(mod_root);
+            if let Some(sub) = suffix {
+                res.name = format!("{name}({sub})");
+            }
+            let failed = res.status == Status::Fail;
+            steps.push(res);
+            if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
+                return steps;
+            }
         }
     }
     steps
 }
 
-fn run_gofmt_step(ctx: &GateContext<'_>) -> StepResult {
-    if probe_tool("gofmt", "-h", ctx.root).is_none()
-        && probe_tool("go", "version", ctx.root).is_none()
-    {
+fn run_gofmt_step(root: &Path) -> StepResult {
+    if probe_tool("gofmt", "-h", root).is_none() && probe_tool("go", "version", root).is_none() {
         return missing_tool_step("go_fmt", "https://go.dev/dl/");
     }
-    match run_command_bounded("gofmt", &["-l", "."], ctx.root, STEP_TIMEOUT_MS) {
+    match run_command_bounded("gofmt", &["-l", "."], root, STEP_TIMEOUT_MS) {
         Ok(out) if out.exit_code == Some(0) && out.stdout.trim().is_empty() => StepResult {
             name: "go_fmt".to_string(),
             layer: Layer::BuildD1,
@@ -78,36 +141,36 @@ fn run_gofmt_step(ctx: &GateContext<'_>) -> StepResult {
     }
 }
 
-fn run_govet_step(ctx: &GateContext<'_>) -> StepResult {
-    if probe_tool("go", "version", ctx.root).is_none() {
+fn run_govet_step(root: &Path) -> StepResult {
+    if probe_tool("go", "version", root).is_none() {
         return missing_tool_step("go_vet", "https://go.dev/dl/");
     }
     run_cmd_step(
         "go_vet",
         "go",
         &["vet", "./..."],
-        ctx.root,
+        root,
         "`go vet ./...` passed cleanly",
         "`go vet ./...` found suspicious Go constructs.",
     )
 }
 
-fn run_gotest_race_step(ctx: &GateContext<'_>) -> StepResult {
-    if probe_tool("go", "version", ctx.root).is_none() {
+fn run_gotest_race_step(root: &Path) -> StepResult {
+    if probe_tool("go", "version", root).is_none() {
         return missing_tool_step("go_test_race", "https://go.dev/dl/");
     }
     run_cmd_step(
         "go_test_race",
         "go",
         &["test", "-race", "./..."],
-        ctx.root,
+        root,
         "`go test -race ./...` passed with zero data races",
         "`go test -race ./...` failed or detected a race condition.",
     )
 }
 
-fn run_golangci_step(ctx: &GateContext<'_>) -> StepResult {
-    if probe_tool("golangci-lint", "--version", ctx.root).is_none() {
+fn run_golangci_step(root: &Path) -> StepResult {
+    if probe_tool("golangci-lint", "--version", root).is_none() {
         return missing_tool_step(
             "go_golangci_lint",
             "brew install golangci-lint or go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest",
@@ -117,20 +180,20 @@ fn run_golangci_step(ctx: &GateContext<'_>) -> StepResult {
         "go_golangci_lint",
         "golangci-lint",
         &["run"],
-        ctx.root,
+        root,
         "`golangci-lint run` passed cleanly",
         "`golangci-lint run` reported lint violations.",
     )
 }
 
-fn run_goarchlint_step(ctx: &GateContext<'_>) -> StepResult {
-    if !ctx.root.join(".go-arch-lint.yml").is_file() {
+fn run_goarchlint_step(root: &Path) -> StepResult {
+    if !root.join(".go-arch-lint.yml").is_file() {
         return missing_tool_step(
             "go_arch_lint",
             "deslop init --apply (creates .go-arch-lint.yml)",
         );
     }
-    if probe_tool("go-arch-lint", "version", ctx.root).is_none() {
+    if probe_tool("go-arch-lint", "version", root).is_none() {
         return missing_tool_step(
             "go_arch_lint",
             "go install github.com/fe3dback/go-arch-lint/v3@latest",
@@ -140,14 +203,14 @@ fn run_goarchlint_step(ctx: &GateContext<'_>) -> StepResult {
         "go_arch_lint",
         "go-arch-lint",
         &["check"],
-        ctx.root,
+        root,
         "`go-arch-lint check` passed deep architecture verification",
         "`go-arch-lint check` reported component boundary or DI gate violations.",
     )
 }
 
-fn run_govulncheck_step(ctx: &GateContext<'_>) -> StepResult {
-    if probe_tool("govulncheck", "-version", ctx.root).is_none() {
+fn run_govulncheck_step(root: &Path) -> StepResult {
+    if probe_tool("govulncheck", "-version", root).is_none() {
         return missing_tool_step(
             "go_govulncheck",
             "go install golang.org/x/vuln/cmd/govulncheck@latest",
@@ -157,7 +220,7 @@ fn run_govulncheck_step(ctx: &GateContext<'_>) -> StepResult {
         "go_govulncheck",
         "govulncheck",
         &["./..."],
-        ctx.root,
+        root,
         "`govulncheck ./...` found no reachable Go vulnerabilities",
         "`govulncheck ./...` detected reachable vulnerable dependencies.",
     )

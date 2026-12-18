@@ -1,11 +1,11 @@
-//! Canonical catalog of all 9 Go static D0 rules with self-explanatory descriptions.
+//! Canonical catalog of all 13 Go static D0 rules with self-explanatory descriptions.
 
 mod probes;
 pub use probes::GO_PROBES;
 
 use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 
-/// All 9 Go D0 rules (8 source rules + 1 `.go-arch-lint.yml` boundary rule).
+/// All 13 Go D0 rules (12 source rules + 1 `.go-arch-lint.yml` boundary rule).
 pub const GO_RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "GO_IGNORED_ERROR",
@@ -80,6 +80,42 @@ pub const GO_RULES: &[RuleSpec] = &[
         fix: "Capture `if r := recover(); r != nil { ... }` and log or convert the panic to an explicit error.",
     },
     RuleSpec {
+        id: "GO_UNBOUNDED_EXEC_COMMAND",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Spawns an external subprocess with `exec.Command(...)` without a context deadline.",
+        why: "Unbounded subprocesses (such as stalled `git`, `rg`, or helper binaries) can hang worker goroutines or UI actions indefinitely.",
+        fix: "Derive a timeout context (`ctx, cancel := context.WithTimeout(...)`) and invoke `exec.CommandContext(ctx, ...)`.",
+    },
+    RuleSpec {
+        id: "GO_HTTP_CLIENT_NO_TIMEOUT",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Constructs an `http.Client{...}` literal without setting `Timeout`.",
+        why: "An `http.Client` with zero `Timeout` stalls forever on half-open TCP sockets just like `http.DefaultClient`.",
+        fix: "Set an explicit `Timeout` (for example `&http.Client{Timeout: 10 * time.Second}`) or pass a bounded request context.",
+    },
+    RuleSpec {
+        id: "GO_UNBOUNDED_HTTP_READ",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Reads an entire HTTP body with `io.ReadAll(*.Body)` without an `io.LimitReader` cap.",
+        why: "An oversized or malicious HTTP response/request body can exhaust process memory when buffered unboundedly.",
+        fix: "Wrap the body with `io.LimitReader(resp.Body, maxBytes)` before calling `io.ReadAll`.",
+    },
+    RuleSpec {
+        id: "GO_TIME_AFTER_IN_LOOP",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Calls `time.After(...)` inside a `for` loop body.",
+        why: "Each `time.After` allocates a timer that stays live until expiry; hot loops with `select` accumulate leaked timers.",
+        fix: "Allocate one `time.NewTimer(d)` before the loop, `defer t.Stop()`, and reset it explicitly per iteration.",
+    },
+    RuleSpec {
         id: "GO_ARCH_BOUNDARY",
         lang: Lang::Go,
         layer: Layer::StaticD0,
@@ -133,7 +169,7 @@ mod tests {
 
     #[test]
     fn all_go_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(GO_RULES.len(), 9);
+        assert_eq!(GO_RULES.len(), 13);
         let mut seen = BTreeSet::new();
         for rule in GO_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

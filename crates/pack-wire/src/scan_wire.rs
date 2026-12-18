@@ -72,6 +72,12 @@ pub fn scan_wire_contracts(files: &[ScannedFile], config: &RepoConfig) -> Vec<Fi
                 }
             }
             Lang::Go => {
+                if !config.wire_client_dirs.is_empty()
+                    && !in_allowed_dir(&file.rel_path, &config.wire_client_dirs)
+                    && file.rel_path.starts_with("ui/")
+                {
+                    check_go_raw_api_calls(file, raw, &mut findings);
+                }
                 if has_backend && has_frontend {
                     collect_backend_topics(raw, &mut emitted_topics);
                 }
@@ -166,6 +172,22 @@ fn check_stringly_json_scrapes(file: &ScannedFile, raw: &str, findings: &mut Vec
             hits.len()
         );
         findings.push(f);
+    }
+}
+
+fn check_go_raw_api_calls(file: &ScannedFile, raw: &str, findings: &mut Vec<Finding>) {
+    for (idx, line) in raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        let has_http_call = trimmed.contains("http.NewRequest")
+            || trimmed.contains("http.Get(")
+            || trimmed.contains("http.Post(")
+            || trimmed.contains("http.Head(");
+        if has_http_call && trimmed.contains("/api/") {
+            findings.push(wire_finding("WIRE_RAW_RPC_CALL", file, idx + 1, trimmed));
+        }
     }
 }
 
