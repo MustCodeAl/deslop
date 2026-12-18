@@ -1,4 +1,4 @@
-//! Static D0 scanner for the 8 Go `.go` source rules.
+//! Static D0 scanner for the Go `.go` source rules.
 
 use core_contract::types::{FileScope, Finding, Lang};
 use core_scanner::walker::{ScannedFile, read_file_text};
@@ -8,7 +8,7 @@ use crate::ast::scan_go_ast;
 use crate::rules_catalog::build_go_finding;
 use crate::strip::{GoStrippedLine, has_go_word, strip_go_file};
 
-/// Scans production `.go` files across all 8 Go source rules.
+/// Scans production `.go` files across all Go source rules.
 #[must_use]
 pub fn scan_go_sources(files: &[ScannedFile]) -> Vec<Finding> {
     let go_files: Vec<&ScannedFile> = files
@@ -158,6 +158,33 @@ pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
         if line.in_for_loop && code.contains("time.After(") {
             findings.push(build_go_finding(
                 "GO_TIME_AFTER_IN_LOOP",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
+        }
+
+        if !is_main_pkg
+            && (code.contains("os.Exit(")
+                || code.contains("log.Fatal(")
+                || code.contains("log.Fatalf(")
+                || code.contains("log.Fatalln("))
+        {
+            findings.push(build_go_finding(
+                "GO_OS_EXIT_IN_LIB",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
+        }
+
+        if code.contains("fmt.Errorf(")
+            && !raw_line.contains("%w")
+            && (raw_line.contains("%v") || raw_line.contains("%s"))
+            && (code.contains(", err") || code.contains(".Error()"))
+        {
+            findings.push(build_go_finding(
+                "GO_ERRORF_NO_WRAP",
                 &file.rel_path,
                 line_no,
                 raw_line,

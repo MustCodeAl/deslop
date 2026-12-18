@@ -1,11 +1,11 @@
-//! Canonical catalog of all 13 Go static D0 rules with self-explanatory descriptions.
+//! Canonical catalog of all 16 Go static D0 rules with self-explanatory descriptions.
 
 mod probes;
 pub use probes::GO_PROBES;
 
 use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 
-/// All 13 Go D0 rules (12 source rules + 1 `.go-arch-lint.yml` boundary rule).
+/// All 16 Go D0 rules (15 source rules + 1 `.go-arch-lint.yml` boundary rule).
 pub const GO_RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "GO_IGNORED_ERROR",
@@ -116,6 +116,33 @@ pub const GO_RULES: &[RuleSpec] = &[
         fix: "Allocate one `time.NewTimer(d)` before the loop, `defer t.Stop()`, and reset it explicitly per iteration.",
     },
     RuleSpec {
+        id: "GO_ERRORF_NO_WRAP",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Formats an error with `%v`/`%s` in `fmt.Errorf(...)` instead of `%w`.",
+        why: "Formatting errors with `%v` or `err.Error()` severs the error chain so callers cannot match typed errors via `errors.Is` or `errors.As`.",
+        fix: "Use `%w` with the error value (for example `fmt.Errorf(\"open config: %w\", err)`).",
+    },
+    RuleSpec {
+        id: "GO_OS_EXIT_IN_LIB",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Non-`main` package calls `os.Exit` or `log.Fatal*`, abruptly terminating the process.",
+        why: "`os.Exit` and `log.Fatal*` skip all `defer` cleanups, break unit tests, and crash host apps instead of letting callers recover.",
+        fix: "Return a descriptive error to the caller and reserve process exit strictly for `package main`.",
+    },
+    RuleSpec {
+        id: "GO_TICKER_NO_STOP",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Creates a local `time.NewTicker(...)` without calling `.Stop()` in the enclosing function.",
+        why: "An unstopped `time.Ticker` retains its runtime timer and channel references until GC or goroutine exit, leaking memory and wakeups.",
+        fix: "Add `defer ticker.Stop()` immediately after `time.NewTicker(...)` or store/return the ticker with explicit lifecycle ownership.",
+    },
+    RuleSpec {
         id: "GO_ARCH_BOUNDARY",
         lang: Lang::Go,
         layer: Layer::StaticD0,
@@ -169,7 +196,7 @@ mod tests {
 
     #[test]
     fn all_go_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(GO_RULES.len(), 13);
+        assert_eq!(GO_RULES.len(), 16);
         let mut seen = BTreeSet::new();
         for rule in GO_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

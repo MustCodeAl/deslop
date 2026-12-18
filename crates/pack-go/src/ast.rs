@@ -1,11 +1,18 @@
 //! AST-backed Go D0 rule scanner built on `tree-sitter-go` with transparent lexical fallback.
 
+mod helpers;
+
 use std::collections::BTreeSet;
 
 use core_contract::types::Finding;
 use core_scanner::walker::ScannedFile;
 use tree_sitter::{Node, Parser};
 
+use self::helpers::{
+    assigned_to_struct_field, composite_literal_has_field, detect_main_package,
+    is_errorf_unwrapped_err, is_unbounded_http_body_arg, node_text, params_look_like_http_handler,
+    return_mentions_ident, returned_directly, short_decl_var_name, subtree_has_sql_concat,
+};
 use crate::rules_catalog::build_go_finding;
 
 /// Attempts `tree-sitter-go` AST evaluation on `raw`, returning `None` when parsing fails
@@ -36,6 +43,7 @@ pub(crate) fn scan_go_ast(
         handler_scope: HandlerScope::Outside,
         for_loop_depth: 0,
         pipe_stack: Vec::new(),
+        ticker_stack: Vec::new(),
         emitted: BTreeSet::new(),
         findings: Vec::new(),
     };
@@ -72,6 +80,14 @@ struct PipeState {
     consumed: FlagState,
 }
 
+#[derive(Default)]
+struct TickerState {
+    ticker_line: Option<usize>,
+    ticker_var: Option<String>,
+    stopped: FlagState,
+    returned: FlagState,
+}
+
 struct GoAstVisitor<'src> {
     file: &'src ScannedFile,
     bytes: &'src [u8],
@@ -80,6 +96,7 @@ struct GoAstVisitor<'src> {
     handler_scope: HandlerScope,
     for_loop_depth: usize,
     pipe_stack: Vec<PipeState>,
+    ticker_stack: Vec<TickerState>,
     emitted: BTreeSet<(&'static str, usize)>,
     findings: Vec<Finding>,
 }
@@ -119,9 +136,13 @@ impl GoAstVisitor<'_> {
                 };
                 self.for_loop_depth = 0;
                 self.pipe_stack.push(PipeState::default());
+                self.ticker_stack.push(TickerState::default());
                 self.visit_children(node);
                 if let Some(state) = self.pipe_stack.pop() {
                     self.flush_pipe_state(state);
+                }
+                if let Some(tstate) = self.ticker_stack.pop() {
+                    self.flush_ticker_state(tstate);
                 }
                 self.for_loop_depth = prev_loop;
                 self.handler_scope = prev_handler;
@@ -135,13 +156,25 @@ impl GoAstVisitor<'_> {
                 }
                 self.for_loop_depth = 0;
                 self.pipe_stack.push(PipeState::default());
+                self.ticker_stack.push(TickerState::default());
                 self.visit_children(node);
                 if let Some(state) = self.pipe_stack.pop() {
                     self.flush_pipe_state(state);
                 }
+                if let Some(tstate) = self.ticker_stack.pop() {
+                    self.flush_ticker_state(tstate);
+                }
                 self.for_loop_depth = prev_loop;
                 self.handler_scope = prev_handler;
                 return;
+            }
+            "return_statement" => {
+                if let Some(tstate) = self.ticker_stack.last_mut()
+                    && let Some(ref var) = tstate.ticker_var
+                    && return_mentions_ident(node, self.bytes, var)
+                {
+                    tstate.returned = FlagState::Yes;
+                }
             }
             "for_statement" => {
                 self.for_loop_depth += 1;
@@ -186,6 +219,15 @@ impl GoAstVisitor<'_> {
             && state.consumed == FlagState::No
         {
             self.emit_at_line("GO_UNREAD_CMD_PIPE", line_no);
+        }
+    }
+
+    fn flush_ticker_state(&mut self, state: TickerState) {
+        if let Some(line_no) = state.ticker_line
+            && state.stopped == FlagState::No
+            && state.returned == FlagState::No
+        {
+            self.emit_at_line("GO_TICKER_NO_STOP", line_no);
         }
     }
 
@@ -248,6 +290,23 @@ impl GoAstVisitor<'_> {
             self.emit("GO_TIME_AFTER_IN_LOOP", node);
         }
 
+        if self.pkg_kind == PackageKind::Library
+            && matches!(
+                func_text,
+                "os.Exit" | "log.Fatal" | "log.Fatalf" | "log.Fatalln"
+            )
+        {
+            self.emit("GO_OS_EXIT_IN_LIB", node);
+        }
+
+        if func_text == "fmt.Errorf"
+            && node
+                .child_by_field_name("arguments")
+                .is_some_and(|args| is_errorf_unwrapped_err(args, self.bytes))
+        {
+            self.emit("GO_ERRORF_NO_WRAP", node);
+        }
+
         if func_text == "io.ReadAll"
             && node
                 .child_by_field_name("arguments")
@@ -290,6 +349,19 @@ impl GoAstVisitor<'_> {
                 state.consumed = FlagState::Yes;
             }
         }
+        if let Some(tstate) = self.ticker_stack.last_mut() {
+            if func_text == "time.NewTicker"
+                && tstate.ticker_line.is_none()
+                && !assigned_to_struct_field(node)
+                && !returned_directly(node)
+            {
+                tstate.ticker_line = Some(call_line);
+                tstate.ticker_var = short_decl_var_name(node, self.bytes);
+            }
+            if field_name == Some("Stop") {
+                tstate.stopped = FlagState::Yes;
+            }
+        }
     }
 
     fn check_composite_literal(&mut self, node: Node<'_>) {
@@ -307,87 +379,6 @@ impl GoAstVisitor<'_> {
             self.emit("GO_HTTP_CLIENT_NO_TIMEOUT", node);
         }
     }
-}
-
-fn composite_literal_has_field(body: Node<'_>, bytes: &[u8], want: &str) -> bool {
-    let mut cursor = body.walk();
-    for child in body.named_children(&mut cursor) {
-        if child.kind() == "keyed_element"
-            && let Some(key) = child.named_child(0)
-            && key.utf8_text(bytes).unwrap_or("").trim() == want
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn is_unbounded_http_body_arg(args: Node<'_>, bytes: &[u8]) -> bool {
-    let mut cursor = args.walk();
-    for arg in args.named_children(&mut cursor) {
-        if arg.kind() == "selector_expression"
-            && let Some(field) = arg.child_by_field_name("field")
-            && field.utf8_text(bytes).unwrap_or("") == "Body"
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn node_text<'src>(node: Node<'_>, bytes: &'src [u8]) -> &'src str {
-    node.utf8_text(bytes).unwrap_or("")
-}
-
-fn detect_main_package(root: Node<'_>, bytes: &[u8]) -> bool {
-    let mut cursor = root.walk();
-    for child in root.named_children(&mut cursor) {
-        if child.kind() == "package_clause" {
-            let mut pc = child.walk();
-            for item in child.named_children(&mut pc) {
-                if item.kind() == "package_identifier" {
-                    return item.utf8_text(bytes).unwrap_or("") == "main";
-                }
-            }
-        }
-    }
-    false
-}
-
-fn params_look_like_http_handler(node: Node<'_>, bytes: &[u8]) -> bool {
-    let Some(params) = node.child_by_field_name("parameters") else {
-        return false;
-    };
-    let text = params.utf8_text(bytes).unwrap_or("");
-    text.contains("http.ResponseWriter") || text.contains("*http.Request")
-}
-
-fn subtree_has_sql_concat(node: Node<'_>, bytes: &[u8]) -> bool {
-    match node.kind() {
-        "call_expression" => {
-            if let Some(func) = node.child_by_field_name("function")
-                && func.utf8_text(bytes).unwrap_or("") == "fmt.Sprintf"
-            {
-                return true;
-            }
-        }
-        "binary_expression" => {
-            if let Some(op) = node.child_by_field_name("operator")
-                && op.utf8_text(bytes).unwrap_or("") == "+"
-            {
-                return true;
-            }
-        }
-        "func_literal" => return false,
-        _ => {}
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if subtree_has_sql_concat(child, bytes) {
-            return true;
-        }
-    }
-    false
 }
 
 #[cfg(test)]

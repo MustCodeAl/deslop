@@ -4,7 +4,7 @@ use core_contract::types::RuleProbe;
 
 const ARCH_YML: &str = "version: 3\nworkdir: internal\ncomponents:\n  domain:\n    in: domain\n  infra:\n    in: infra\ndeps:\n  domain:\n    mayDependOn: []\n  infra:\n    mayDependOn:\n      - domain\n";
 
-/// Able-to-fail probes covering all 13 Go D0 rules.
+/// Able-to-fail probes covering all 16 Go D0 rules.
 pub const GO_PROBES: &[RuleProbe] = &[
     RuleProbe {
         rule_id: "GO_IGNORED_ERROR",
@@ -136,6 +136,39 @@ pub const GO_PROBES: &[RuleProbe] = &[
         good_files: &[(
             "pkg/worker/tick.go",
             "package worker\nimport \"time\"\nfunc Poll(ch <-chan int) {\n  t := time.NewTimer(time.Second)\n  defer t.Stop()\n  for {\n    select {\n    case <-ch:\n    case <-t.C:\n    }\n  }\n}\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "GO_ERRORF_NO_WRAP",
+        bad_files: &[(
+            "pkg/git/cmd.go",
+            "package git\nimport \"fmt\"\nfunc Wrap(err error) error { return fmt.Errorf(\"git failed: %v\", err) }\n",
+        )],
+        good_files: &[(
+            "pkg/git/cmd.go",
+            "package git\nimport \"fmt\"\nfunc Wrap(err error) error { return fmt.Errorf(\"git failed: %w\", err) }\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "GO_OS_EXIT_IN_LIB",
+        bad_files: &[(
+            "pkg/cfg/load.go",
+            "package cfg\nimport \"os\"\nfunc Load() { os.Exit(1) }\n",
+        )],
+        good_files: &[(
+            "cmd/app/main.go",
+            "package main\nimport \"os\"\nfunc main() { os.Exit(0) }\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "GO_TICKER_NO_STOP",
+        bad_files: &[(
+            "pkg/worker/heartbeat.go",
+            "package worker\nimport \"time\"\nfunc Run() {\n  t := time.NewTicker(time.Second)\n  <-t.C\n}\n",
+        )],
+        good_files: &[(
+            "pkg/worker/heartbeat.go",
+            "package worker\nimport \"time\"\nfunc Run() {\n  t := time.NewTicker(time.Second)\n  defer t.Stop()\n  <-t.C\n}\n",
         )],
     },
     RuleProbe {

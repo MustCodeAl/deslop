@@ -414,6 +414,8 @@ pub struct RepoConfig {
     pub languages: Vec<Lang>,
     /// Maximum allowed lines for production source files.
     pub max_prod_file_lines: usize,
+    /// Optional per-language overrides for `max_prod_file_lines` (e.g. `go = 450`).
+    pub max_prod_file_lines_by_lang: BTreeMap<Lang, usize>,
     /// Expected strictly lower-triangular crate prefix order (e.g. `["core", "pack", "ai", "mcp", "cli"]`).
     pub layer_order: Vec<String>,
     /// Optional explicit crate order enforcing a strictly lower-triangular DSM within and across layers.
@@ -430,11 +432,23 @@ pub struct RepoConfig {
     pub rust_feature_selection: RustFeatureSelection,
 }
 
+impl RepoConfig {
+    /// Returns the effective production file line limit for `lang`.
+    #[must_use]
+    pub fn max_lines_for(&self, lang: Lang) -> usize {
+        self.max_prod_file_lines_by_lang
+            .get(&lang)
+            .copied()
+            .unwrap_or(self.max_prod_file_lines)
+    }
+}
+
 impl Default for RepoConfig {
     fn default() -> Self {
         Self {
             languages: Vec::new(),
             max_prod_file_lines: 800,
+            max_prod_file_lines_by_lang: BTreeMap::new(),
             layer_order: Vec::new(),
             crate_order: Vec::new(),
             exclude_dirs: Vec::new(),

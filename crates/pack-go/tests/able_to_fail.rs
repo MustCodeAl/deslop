@@ -1,4 +1,4 @@
-//! "Able to fail" verification proof for all 13 Go static D0 rules driven by `GoPack::rule_probes()`.
+//! "Able to fail" verification proof for all 16 Go static D0 rules driven by `GoPack::rule_probes()`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -41,7 +41,7 @@ fn scan_go_fixture(files: &[(&str, &str)]) -> Result<Vec<Finding>, String> {
 }
 
 #[test]
-fn all_13_go_rules_prove_able_to_fail_and_pass_clean() {
+fn all_16_go_rules_prove_able_to_fail_and_pass_clean() {
     let probes = GoPack.rule_probes();
     let tested_ids: BTreeSet<&str> = probes.iter().map(|p| p.rule_id).collect();
     let catalog_ids: BTreeSet<&str> = GO_RULES.iter().map(|r| r.id).collect();

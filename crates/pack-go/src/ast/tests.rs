@@ -129,6 +129,43 @@ func Good(ctx context.Context, resp *http.Response) ([]byte, error) {
 }
 
 #[test]
+fn ast_detects_errorf_no_wrap_os_exit_in_lib_and_ticker_no_stop() {
+    let src = "\
+package svc
+import (
+    \"fmt\"
+    \"log\"
+    \"os\"
+    \"time\"
+)
+type Holder struct { t *time.Ticker }
+func Bad(err error) error {
+    t := time.NewTicker(time.Second)
+    <-t.C
+    os.Exit(1)
+    log.Fatalf(\"boom\")
+    return fmt.Errorf(\"cmd failed: %v\", err)
+}
+func Good(h *Holder, err error) (*time.Ticker, error) {
+    h.t = time.NewTicker(time.Second)
+    local := time.NewTicker(time.Second)
+    defer local.Stop()
+    return h.t, fmt.Errorf(\"cmd failed: %w\", err)
+}
+";
+    let hits = scan_go_src("pkg/svc/svc.go", src);
+    let ids: Vec<&str> = hits.iter().map(|f| f.rule_id.as_str()).collect();
+    assert!(ids.contains(&"GO_TICKER_NO_STOP"), "hits: {ids:?}");
+    assert!(ids.contains(&"GO_OS_EXIT_IN_LIB"), "hits: {ids:?}");
+    assert!(ids.contains(&"GO_ERRORF_NO_WRAP"), "hits: {ids:?}");
+    assert_eq!(
+        hits.iter().filter(|f| f.line >= 16).count(),
+        0,
+        "unexpected false positive in Good(): {hits:?}"
+    );
+}
+
+#[test]
 fn ast_falls_back_to_lexical_when_go_syntax_is_invalid() {
     let broken = "package bad\nfunc Broken( {\n    panic(\"boom\")\n";
     let file = new_scanned_file(

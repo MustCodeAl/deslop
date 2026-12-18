@@ -1,4 +1,4 @@
-//! Post-build D1 Go verification steps (`gofmt`, `go vet`, `go test -race`, `golangci-lint`, `go-arch-lint`, `govulncheck`).
+//! Post-build D1 Go verification steps (`gofmt`, `go vet`, `mygo vet`, `go test -race`, `golangci-lint`, `deadcode`, `go-arch-lint`, `govulncheck`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -70,20 +70,28 @@ pub fn run_go_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
     let planned: &[(&str, GoStepFn)] = &[
         ("go_fmt", run_gofmt_step),
         ("go_vet", run_govet_step),
+        ("go_mygo_vet", run_mygovet_step),
         ("go_test_race", run_gotest_race_step),
         ("go_golangci_lint", run_golangci_step),
+        ("go_deadcode", run_deadcode_step),
         ("go_arch_lint", run_goarchlint_step),
         ("go_govulncheck", run_govulncheck_step),
     ];
 
     let mut steps = Vec::new();
     for mod_root in &targets {
+        let has_mygo = mod_root.join("go.mod").is_file()
+            && fs::read_to_string(mod_root.join("go.mod"))
+                .is_ok_and(|raw| raw.contains("github.com/egoist/mygo/cmd/mygo"));
         let suffix = mod_root
             .strip_prefix(ctx.root)
             .ok()
             .and_then(|p| p.to_str())
             .filter(|s| !s.is_empty());
         for (name, func) in planned {
+            if *name == "go_mygo_vet" && !has_mygo {
+                continue;
+            }
             if ctx.skip_steps.iter().any(|s| s == name) {
                 continue;
             }
@@ -153,6 +161,65 @@ fn run_govet_step(root: &Path) -> StepResult {
         "`go vet ./...` passed cleanly",
         "`go vet ./...` found suspicious Go constructs.",
     )
+}
+
+fn run_mygovet_step(root: &Path) -> StepResult {
+    if probe_tool("go", "version", root).is_none() {
+        return missing_tool_step("go_mygo_vet", "https://go.dev/dl/");
+    }
+    run_cmd_step(
+        "go_mygo_vet",
+        "go",
+        &["tool", "mygo", "vet", "."],
+        root,
+        "`go tool mygo vet .` passed cleanly",
+        "`go tool mygo vet .` detected MyGo UI anti-patterns.",
+    )
+}
+
+fn run_deadcode_step(root: &Path) -> StepResult {
+    if probe_tool("deadcode", "-h", root).is_none() {
+        return missing_tool_step(
+            "go_deadcode",
+            "go install golang.org/x/tools/cmd/deadcode@latest",
+        );
+    }
+    match run_command_bounded("deadcode", &["./..."], root, STEP_TIMEOUT_MS) {
+        Ok(out) if out.exit_code == Some(0) && out.stdout.trim().is_empty() => StepResult {
+            name: "go_deadcode".to_string(),
+            layer: Layer::BuildD1,
+            status: Status::Pass,
+            duration_ms: out.duration_ms,
+            summary: "`deadcode ./...` found zero unreachable Go functions".to_string(),
+            details: Vec::new(),
+            test_counts: None,
+        },
+        Ok(out) => StepResult {
+            name: "go_deadcode".to_string(),
+            layer: Layer::BuildD1,
+            status: Status::Fail,
+            duration_ms: out.duration_ms,
+            summary: "`deadcode ./...` detected unreachable Go functions — delete dead code or wire it cleanly.".to_string(),
+            details: out
+                .stdout
+                .lines()
+                .chain(out.stderr.lines())
+                .filter(|l| !l.trim().is_empty())
+                .take(20)
+                .map(ToString::to_string)
+                .collect(),
+            test_counts: None,
+        },
+        Err(err) => StepResult {
+            name: "go_deadcode".to_string(),
+            layer: Layer::BuildD1,
+            status: Status::Degraded,
+            duration_ms: 0,
+            summary: err,
+            details: Vec::new(),
+            test_counts: None,
+        },
+    }
 }
 
 fn run_gotest_race_step(root: &Path) -> StepResult {

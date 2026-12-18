@@ -1,5 +1,6 @@
 //! Parser for repository-level `deslop.toml` settings backed by `toml` + `serde`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -7,13 +8,14 @@ use serde::Deserialize;
 
 use crate::types::{DefaultFeaturesMode, Lang, RepoConfig, RustFeatureSelection};
 
-const ALLOWED_KEYS: &str = "languages, max_prod_file_lines, layer_order, crate_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features";
+const ALLOWED_KEYS: &str = "languages, max_prod_file_lines, max_prod_file_lines_by_lang, layer_order, crate_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct RawRepoConfig {
     languages: Vec<String>,
     max_prod_file_lines: Option<usize>,
+    max_prod_file_lines_by_lang: BTreeMap<String, usize>,
     layer_order: Vec<String>,
     crate_order: Vec<String>,
     exclude_dirs: Vec<String>,
@@ -55,6 +57,7 @@ pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
     cfg.languages = parse_languages(&parsed.languages)?;
     cfg.max_prod_file_lines =
         validate_max_lines(parsed.max_prod_file_lines, cfg.max_prod_file_lines)?;
+    cfg.max_prod_file_lines_by_lang = parse_max_lines_by_lang(&parsed.max_prod_file_lines_by_lang)?;
     cfg.layer_order = std::mem::take(&mut parsed.layer_order);
     cfg.crate_order = std::mem::take(&mut parsed.crate_order);
     cfg.exclude_dirs = std::mem::take(&mut parsed.exclude_dirs);
@@ -89,6 +92,24 @@ fn validate_max_lines(explicit: Option<usize>, default_val: usize) -> Result<usi
         return Err("Invalid deslop.toml: `max_prod_file_lines` must be at least 1.".to_string());
     }
     Ok(limit)
+}
+
+fn parse_max_lines_by_lang(raw: &BTreeMap<String, usize>) -> Result<BTreeMap<Lang, usize>, String> {
+    let mut out = BTreeMap::new();
+    for (lang_key, &limit) in raw {
+        let lang = Lang::parse(lang_key).ok_or_else(|| {
+            format!(
+                "Invalid deslop.toml: unknown language '{lang_key}' in `max_prod_file_lines_by_lang`. Supported values are rust, go, typescript."
+            )
+        })?;
+        if limit == 0 {
+            return Err(format!(
+                "Invalid deslop.toml: `max_prod_file_lines_by_lang.{lang_key}` must be at least 1."
+            ));
+        }
+        out.insert(lang, limit);
+    }
+    Ok(out)
 }
 
 fn build_feature_selection(parsed: &mut RawRepoConfig) -> Result<RustFeatureSelection, String> {
@@ -142,6 +163,13 @@ disabled_rules = []
         assert_eq!(cfg.max_prod_file_lines, 500);
         assert_eq!(cfg.layer_order, vec!["core", "pack", "cli"]);
         assert_eq!(cfg.exclude_dirs, vec!["fixtures"]);
+
+        let poly = parse_repo_config(
+            "max_prod_file_lines = 800\n[max_prod_file_lines_by_lang]\ngo = 450\n",
+        )
+        .unwrap();
+        assert_eq!(poly.max_lines_for(Lang::Rust), 800);
+        assert_eq!(poly.max_lines_for(Lang::Go), 450);
     }
 
     #[test]

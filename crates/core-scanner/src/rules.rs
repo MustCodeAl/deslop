@@ -167,11 +167,12 @@ fn scan_single_core_file(
     };
     let lines: Vec<&str> = content.lines().collect();
 
+    let max_lines = config.max_lines_for(file.lang);
     if !disabled.contains("CORE_LARGE_FILE")
         && file.scope == FileScope::Production
         && !file.is_manifest
         && file.lang != Lang::Agnostic
-        && lines.len() > config.max_prod_file_lines
+        && lines.len() > max_lines
     {
         out.findings.push(Finding {
             rule_id: "CORE_LARGE_FILE".to_string(),
@@ -184,7 +185,7 @@ fn scan_single_core_file(
                 "File '{}' has {} lines, exceeding the {} line limit.",
                 file.rel_path,
                 lines.len(),
-                config.max_prod_file_lines
+                max_lines
             ),
             why: "Oversized files mix unrelated logic and slow both human comprehension and agent edits.".to_string(),
             fix: "Extract cohesive submodules so each file focuses on one clear responsibility.".to_string(),

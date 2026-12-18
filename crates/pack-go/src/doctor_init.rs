@@ -48,8 +48,24 @@ pub fn probe_go_environment(root: &Path) -> Vec<DoctorCheck> {
                 "go install golang.org/x/vuln/cmd/govulncheck@latest",
             )
         });
+        let h_deadcode = scope.spawn(|| {
+            probe_opt(
+                "deadcode",
+                "-h",
+                root,
+                "go install golang.org/x/tools/cmd/deadcode@latest",
+            )
+        });
+        let h_staticcheck = scope.spawn(|| {
+            probe_opt(
+                "staticcheck",
+                "-version",
+                root,
+                "go install honnef.co/go/tools/cmd/staticcheck@latest",
+            )
+        });
 
-        for h in [h_go, h_lint, h_arch, h_vuln] {
+        for h in [h_go, h_lint, h_arch, h_vuln, h_deadcode, h_staticcheck] {
             if let Ok(c) = h.join() {
                 checks.push(c);
             }
@@ -64,8 +80,8 @@ pub fn plan_go_init(root: &Path) -> Vec<InitAction> {
     let items = [
         (
             ".golangci.yml",
-            "Configures strict Go static linters (errcheck, govet, staticcheck, revive).",
-            "version: \"2\"\nlinters:\n  default: standard\n  enable:\n    - errcheck\n    - govet\n    - ineffassign\n    - staticcheck\n",
+            "Configures strict Go static linters (errcheck, govet, bodyclose, errorlint, gocritic, noctx, staticcheck, unparam).",
+            "version: \"2\"\nlinters:\n  default: standard\n  enable:\n    - bidichk\n    - bodyclose\n    - copyloopvar\n    - durationcheck\n    - errcheck\n    - errorlint\n    - fatcontext\n    - gocritic\n    - govet\n    - ineffassign\n    - misspell\n    - nilerr\n    - noctx\n    - staticcheck\n    - unconvert\n    - unparam\n    - unused\n",
         ),
         (
             ".go-arch-lint.yml",
