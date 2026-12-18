@@ -15,7 +15,7 @@ use core_io::atomic_write;
 use core_ratchet::ratchet::{evaluate_ratchet, parse_baseline_json};
 use core_ratchet::waiver::{apply_waivers, load_project_waivers};
 use core_receipt::builder::{GitDirtyState, ReceiptInput, build_receipt, receipt_to_json};
-use core_scanner::rules::scan_core;
+use core_scanner::rules::scan_core_filtered;
 use core_scanner::walker::{ScannedFile, discover_files, git_changed_files, git_head_and_dirty};
 
 use crate::pack::{
@@ -137,7 +137,7 @@ pub fn run_check(
     let files_to_scan = select_files(root, opts.scope, all_files);
     let enabled_packs = select_packs(root, &config, opts.lang_filter, packs);
 
-    let core_out = scan_core(root, &files_to_scan, &config);
+    let core_out = scan_core_filtered(root, &files_to_scan, &config, opts.lang_filter);
     let mut raw_findings = core_out.findings;
     let ctx = ScanContext {
         root,

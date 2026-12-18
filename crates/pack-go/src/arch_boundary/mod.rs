@@ -11,6 +11,7 @@ use std::path::Path;
 
 use core_contract::types::{FileScope, Finding, Lang, Layer, Severity};
 use core_scanner::walker::{ScannedFile, read_file_text};
+use rayon::prelude::*;
 
 use self::yaml::{DepScope, parse_arch_yaml, parse_go_imports, parse_go_module};
 
@@ -127,9 +128,9 @@ fn check_single_go_module_arch(
     }
 
     let mut findings = Vec::new();
-    for (f, _) in &go_prod {
+    let eval_file = |(f, _): &(&ScannedFile, String)| -> Vec<Finding> {
         let Some(comp) = file_component.get(&f.rel_path).and_then(|c| c.as_ref()) else {
-            findings.push(arch_finding(
+            return vec![arch_finding(
                 &f.rel_path,
                 1,
                 format!(
@@ -138,14 +139,14 @@ fn check_single_go_module_arch(
                 ),
                 "Assign every production Go package to an explicit architectural component in .go-arch-lint.yml.",
                 &f.rel_path,
-            ));
-            continue;
+            )];
         };
 
         let Some(src) = read_file_text(f) else {
-            continue;
+            return Vec::new();
         };
         let rule = spec.deps.get(comp);
+        let mut local = Vec::new();
         for (imp, line) in parse_go_imports(src) {
             let is_project_imp = imp == module_name || imp.starts_with(&format!("{module_name}/"));
             let first_seg = imp.split('/').next().unwrap_or("");
@@ -171,7 +172,7 @@ fn check_single_go_module_arch(
                     })
                 });
                 if !allowed {
-                    findings.push(arch_finding(
+                    local.push(arch_finding(
                         &f.rel_path,
                         line,
                         format!("Component '{comp}' imports forbidden project package '{imp}'."),
@@ -194,7 +195,7 @@ fn check_single_go_module_arch(
                     &spec.vendors,
                 );
                 if !allowed {
-                    findings.push(arch_finding(
+                    local.push(arch_finding(
                         &f.rel_path,
                         line,
                         format!("Component '{comp}' imports unapproved vendor package '{imp}'."),
@@ -205,6 +206,18 @@ fn check_single_go_module_arch(
                     ));
                 }
             }
+        }
+        local
+    };
+
+    if go_prod.len() >= 16 {
+        let batches: Vec<Vec<Finding>> = go_prod.par_iter().map(eval_file).collect();
+        for batch in batches {
+            findings.extend(batch);
+        }
+    } else {
+        for item in &go_prod {
+            findings.extend(eval_file(item));
         }
     }
 

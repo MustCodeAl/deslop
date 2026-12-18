@@ -2,7 +2,7 @@
 
 use core_ratchet::reason::validate_reason;
 
-use crate::scan_checks::collect_fn_signature;
+use super::checks::collect_fn_signature;
 use crate::strip::{StrippedLine, has_word};
 
 /// Returns true when source sets crate/module-level `#[deny(warnings)]` or `#[forbid(warnings)]`.

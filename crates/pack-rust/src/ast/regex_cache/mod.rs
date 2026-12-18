@@ -24,7 +24,7 @@ use crate::ast::macro_descent::{
     visit_parsed_macro_body,
 };
 use crate::ast::regions::{has_test_attr, item_attrs};
-use crate::scan_checks::make_finding;
+use crate::rules_catalog::make_finding;
 use crate::strip::StrippedLine;
 
 pub(crate) fn collect_uncached_regex_findings(

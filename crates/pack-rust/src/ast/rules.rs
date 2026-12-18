@@ -13,8 +13,7 @@ use syn::{
 use crate::ast::macro_descent::{
     MAX_MACRO_DEPTH, parse_macro_body, visit_item_macro_body, visit_parsed_macro_body,
 };
-use crate::scan_checks::{has_box_dyn_error_pub_api, has_raw_bool_param, make_finding};
-use crate::scan_idioms::has_borrowed_owned_param;
+use crate::rules_catalog::make_finding;
 use crate::strip::StrippedLine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,22 +32,17 @@ impl ApiVisibility {
     }
 }
 
-/// Evaluates signature-level rules on production code, using `syn::File` when available
-/// and falling back to line-based lexical heuristics when parsing fails.
-pub(crate) fn collect_signature_findings(
+/// Evaluates signature-level rules on a parsed `syn::File` AST for production code.
+pub(crate) fn collect_ast_signature_findings(
     file: &ScannedFile,
     raw_lines: &[&str],
     stripped: &[StrippedLine],
-    parsed: Option<&File>,
+    ast_file: &File,
     findings: &mut Vec<Finding>,
 ) {
     if !file.scope.is_production_code() {
         return;
     }
-    let Some(ast_file) = parsed else {
-        collect_lexical_fallback(file, raw_lines, stripped, findings);
-        return;
-    };
     let mut visitor = SignatureVisitor {
         file,
         raw_lines,
@@ -58,40 +52,6 @@ pub(crate) fn collect_signature_findings(
         findings,
     };
     visitor.visit_file(ast_file);
-}
-
-fn collect_lexical_fallback(
-    file: &ScannedFile,
-    raw_lines: &[&str],
-    stripped: &[StrippedLine],
-    findings: &mut Vec<Finding>,
-) {
-    for (idx, line) in stripped.iter().enumerate() {
-        if line.in_test {
-            continue;
-        }
-        let line_no = idx + 1;
-        let raw_line = raw_lines.get(idx).copied().unwrap_or("").trim();
-        if has_borrowed_owned_param(stripped, idx) {
-            findings.push(make_finding(
-                "RUST_BORROWED_OWNED_PARAM",
-                file,
-                line_no,
-                raw_line,
-            ));
-        }
-        if has_raw_bool_param(stripped, idx) {
-            findings.push(make_finding("RUST_RAW_BOOL_PARAM", file, line_no, raw_line));
-        }
-        if has_box_dyn_error_pub_api(stripped, idx) {
-            findings.push(make_finding(
-                "RUST_BOX_DYN_ERROR_API",
-                file,
-                line_no,
-                raw_line,
-            ));
-        }
-    }
 }
 
 struct SignatureVisitor<'a> {
@@ -296,10 +256,10 @@ mod tests {
             FileScope::Production,
         );
         let raw_lines: Vec<&str> = src.lines().collect();
-        let parsed = syn::parse_file(src).ok();
-        let stripped = strip_rust_with_parsed_ast(src, parsed.as_ref());
+        let parsed = syn::parse_file(src).unwrap();
+        let stripped = strip_rust_with_parsed_ast(src, Some(&parsed));
         let mut findings = Vec::new();
-        collect_signature_findings(&file, &raw_lines, &stripped, parsed.as_ref(), &mut findings);
+        collect_ast_signature_findings(&file, &raw_lines, &stripped, &parsed, &mut findings);
         findings
     }
 
@@ -354,14 +314,6 @@ mod tests {
                 ("RUST_BOX_DYN_ERROR_API", 1),
             ]
         );
-    }
-
-    #[test]
-    fn falls_back_to_lexical_when_syntax_is_invalid() {
-        let broken = "pub fn broken(s: &String, force: bool) -> Result<(), Box<dyn Error>> {\n    let unfinished = (\n";
-        let findings = test_file(broken);
-        assert_eq!(findings.len(), 3);
-        assert!(findings.iter().all(|f| f.line == 1));
     }
 
     #[test]

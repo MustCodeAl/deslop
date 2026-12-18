@@ -1,7 +1,8 @@
 //! Static D0 scanner for all 9 TypeScript `.ts` / `.tsx` production rules.
 
-use core_contract::types::{FileScope, Finding, Lang};
+use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang};
 use core_ratchet::reason::validate_reason;
+use core_runner::pack::PackScan;
 use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
 
@@ -9,9 +10,9 @@ use crate::ast::scan_ts_ast;
 use crate::rules_catalog::build_ts_finding;
 use crate::strip::{has_ts_word, strip_ts_file};
 
-/// Scans production `.ts`/`.tsx` files across all 9 TypeScript rules.
+/// Scans production `.ts`/`.tsx` files in one parallel pass returning findings and escape-hatch counts.
 #[must_use]
-pub fn scan_ts_sources(files: &[ScannedFile]) -> Vec<Finding> {
+pub fn scan_ts_sources(files: &[ScannedFile]) -> PackScan {
     let ts_files: Vec<&ScannedFile> = files
         .iter()
         .filter(|f| {
@@ -23,25 +24,50 @@ pub fn scan_ts_sources(files: &[ScannedFile]) -> Vec<Finding> {
         return ts_files
             .par_iter()
             .map(|file| scan_single_ts_file(file))
-            .collect::<Vec<Vec<Finding>>>()
-            .into_iter()
-            .flatten()
-            .collect();
+            .reduce(PackScan::default, |mut acc, item| {
+                acc.findings.extend(item.findings);
+                acc.assumptions.allow_attributes = acc
+                    .assumptions
+                    .allow_attributes
+                    .saturating_add(item.assumptions.allow_attributes);
+                acc
+            });
     }
 
-    let mut out = Vec::new();
+    let mut out = PackScan::default();
     for file in ts_files {
-        out.extend(scan_single_ts_file(file));
+        let item = scan_single_ts_file(file);
+        out.findings.extend(item.findings);
+        out.assumptions.allow_attributes = out
+            .assumptions
+            .allow_attributes
+            .saturating_add(item.assumptions.allow_attributes);
     }
     out
 }
 
-fn scan_single_ts_file(file: &ScannedFile) -> Vec<Finding> {
+fn scan_single_ts_file(file: &ScannedFile) -> PackScan {
     let Some(raw) = read_file_text(file) else {
-        return Vec::new();
+        return PackScan::default();
     };
     let raw_lines: Vec<&str> = raw.lines().collect();
-    scan_ts_content(file, raw, &raw_lines)
+    let allow_attributes = raw_lines
+        .iter()
+        .filter(|l| {
+            l.contains("@ts-ignore")
+                || l.contains("@ts-expect-error")
+                || l.contains("@ts-nocheck")
+                || l.contains("eslint-disable")
+        })
+        .count();
+    let assumptions = CodeAssumptions {
+        allow_attributes,
+        ..CodeAssumptions::default()
+    };
+    PackScan {
+        findings: scan_ts_content(file, raw, &raw_lines),
+        assumptions,
+    }
 }
 
 pub(crate) fn scan_ts_content(file: &ScannedFile, raw: &str, raw_lines: &[&str]) -> Vec<Finding> {
@@ -60,7 +86,7 @@ pub(crate) fn scan_ts_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
 
     if let Some(ast_findings) = scan_ts_ast(file, raw, raw_lines) {
         findings.extend(ast_findings);
-        findings.sort_by_key(|f| (f.line, f.rule_id.clone()));
+        findings.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.rule_id.cmp(&b.rule_id)));
         return findings;
     }
 
@@ -142,7 +168,7 @@ pub(crate) fn scan_ts_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
         }
     }
 
-    findings.sort_by_key(|f| (f.line, f.rule_id.clone()));
+    findings.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.rule_id.cmp(&b.rule_id)));
     findings
 }
 

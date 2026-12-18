@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use core_contract::types::{FileScope, Lang, RepoConfig};
 use core_io::{normalize_rel_path, run_command_bounded};
-use ignore::WalkBuilder;
+use ignore::{ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
 
 /// Discovered source or manifest file in the workspace.
 #[derive(Debug, Clone)]
@@ -93,10 +93,68 @@ const DEFAULT_SKIP_DIRS: &[&str] = &[
     ".ohmyrust",
 ];
 
-/// Walks `root` safely (skipping symlinks, `.gitignore` rules, build outputs, and configured excluded directories).
+struct CollectorBuilder<'a> {
+    root: &'a Path,
+    collected: &'a Mutex<Vec<ScannedFile>>,
+}
+
+impl<'s> ParallelVisitorBuilder<'s> for CollectorBuilder<'s> {
+    fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
+        Box::new(CollectorWorker {
+            root: self.root,
+            local: Vec::new(),
+            collected: self.collected,
+        })
+    }
+}
+
+struct CollectorWorker<'a> {
+    root: &'a Path,
+    local: Vec<ScannedFile>,
+    collected: &'a Mutex<Vec<ScannedFile>>,
+}
+
+impl ParallelVisitor for CollectorWorker<'_> {
+    fn visit(&mut self, entry: Result<ignore::DirEntry, ignore::Error>) -> WalkState {
+        let Ok(entry) = entry else {
+            return WalkState::Continue;
+        };
+        if entry.depth() == 0 || entry.path_is_symlink() {
+            return WalkState::Continue;
+        }
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            return WalkState::Continue;
+        }
+        let Some(name_str) = entry.file_name().to_str() else {
+            return WalkState::Continue;
+        };
+        let Some(rel) = normalize_rel_path(self.root, entry.path()) else {
+            return WalkState::Continue;
+        };
+        let (lang, is_manifest) = classify_file(name_str);
+        let scope = classify_scope(&rel, name_str);
+        let path = entry.into_path();
+        let mut sf = new_scanned_file(rel, path, lang, scope);
+        sf.is_manifest = is_manifest;
+        self.local.push(sf);
+        WalkState::Continue
+    }
+}
+
+impl Drop for CollectorWorker<'_> {
+    fn drop(&mut self) {
+        if self.local.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.collected.lock() {
+            guard.append(&mut self.local);
+        }
+    }
+}
+
+/// Walks `root` safely in parallel (skipping symlinks, `.gitignore` rules, build outputs, and configured excluded directories).
 #[must_use]
 pub fn discover_files(root: &Path, config: &RepoConfig) -> Vec<ScannedFile> {
-    let mut out = Vec::new();
     let root_owned = root.to_path_buf();
     let exclude_dirs = config.exclude_dirs.clone();
 
@@ -129,36 +187,14 @@ pub fn discover_files(root: &Path, config: &RepoConfig) -> Vec<ScannedFile> {
             true
         });
 
-    for result in builder.build() {
-        let Ok(entry) = result else {
-            continue;
-        };
-        if entry.depth() == 0 || entry.path_is_symlink() {
-            continue;
-        }
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
-        }
-        let path = entry.path().to_path_buf();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() || !meta.is_file() {
-            continue;
-        }
-        let Some(rel) = normalize_rel_path(root, &path) else {
-            continue;
-        };
-        let Some(name_str) = entry.file_name().to_str() else {
-            continue;
-        };
-        let (lang, is_manifest) = classify_file(name_str);
-        let scope = classify_scope(&rel, name_str);
-        let mut sf = new_scanned_file(rel, path, lang, scope);
-        sf.is_manifest = is_manifest;
-        out.push(sf);
-    }
+    let collected = Mutex::new(Vec::new());
+    let mut visitor_builder = CollectorBuilder {
+        root,
+        collected: &collected,
+    };
+    builder.build_parallel().visit(&mut visitor_builder);
 
+    let mut out = collected.into_inner().unwrap_or_default();
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     out
 }
@@ -203,8 +239,12 @@ pub fn parse_porcelain_z(stdout: &str) -> BTreeSet<String> {
         if entry.len() < 4 || entry.as_bytes().get(2) != Some(&b' ') {
             continue;
         }
-        let xy = &entry[..2];
-        let path = &entry[3..];
+        let Some(xy) = entry.get(..2) else {
+            continue;
+        };
+        let Some(path) = entry.get(3..) else {
+            continue;
+        };
         if xy.contains('R') || xy.contains('C') {
             let _ = tokens.next();
         }
@@ -219,9 +259,12 @@ fn should_skip_dir(name: &str, rel: &str, exclude_dirs: &[String]) -> bool {
     if DEFAULT_SKIP_DIRS.contains(&name) {
         return true;
     }
-    exclude_dirs
-        .iter()
-        .any(|ex| rel == ex || rel.starts_with(&format!("{ex}/")) || name == ex)
+    exclude_dirs.iter().any(|ex| {
+        let trimmed = ex.trim_end_matches('/');
+        rel == trimmed
+            || name == ex
+            || (rel.starts_with(trimmed) && rel.as_bytes().get(trimmed.len()) == Some(&b'/'))
+    })
 }
 
 fn classify_file(name: &str) -> (Lang, bool) {

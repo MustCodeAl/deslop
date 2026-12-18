@@ -16,7 +16,7 @@ use crate::ast::macro_descent::{
     MAX_MACRO_DEPTH, ParsedMacroBody, parse_macro_body, visit_item_macro_body,
     visit_parsed_macro_body,
 };
-use crate::scan_checks::make_finding;
+use crate::rules_catalog::make_finding;
 use crate::strip::StrippedLine;
 
 /// Scans a parsed Rust AST for async blocking calls and `std::sync` lock guards held across `.await`.

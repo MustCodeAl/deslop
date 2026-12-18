@@ -112,3 +112,55 @@ fn core_large_file_ignores_agnostic_non_source_files() {
         out.findings
     );
 }
+
+#[test]
+fn custom_rules_in_deslop_toml_enforce_project_patterns_and_respect_waivers() {
+    use core_contract::config::load_repo_config;
+
+    let id = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("deslop-custom-rule-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("deslop.toml"),
+        r#"
+[[custom_rules]]
+id = "PROJ_NO_RAW_SQL"
+lang = "rust"
+severity = "error"
+forbid = "raw_sql("
+glob = "src/**"
+exclude_glob = "src/db/**"
+summary = "Disallows raw_sql() outside the typed repository module."
+why = "Untyped raw SQL helpers bypass query sanitization and typed DTO decoding."
+fix = "Move queries into src/db/ and invoke typed repository helpers."
+"#,
+    )
+    .unwrap();
+    let cfg = load_repo_config(&dir).unwrap();
+
+    let bad_path = dir.join("src/handler.rs");
+    fs::write(&bad_path, "fn run() { raw_sql(\"SELECT 1\"); }\n").unwrap();
+    let bad_file = new_scanned_file(
+        "src/handler.rs".to_string(),
+        bad_path,
+        Lang::Rust,
+        FileScope::Production,
+    );
+
+    let exempt_path = dir.join("src/db/repo.rs");
+    fs::create_dir_all(dir.join("src/db")).unwrap();
+    fs::write(&exempt_path, "fn run() { raw_sql(\"SELECT 1\"); }\n").unwrap();
+    let exempt_file = new_scanned_file(
+        "src/db/repo.rs".to_string(),
+        exempt_path,
+        Lang::Rust,
+        FileScope::Production,
+    );
+
+    let out = scan_core(&dir, &[bad_file, exempt_file], &cfg);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(out.findings.len(), 1, "findings: {:?}", out.findings);
+    assert_eq!(out.findings[0].rule_id, "PROJ_NO_RAW_SQL");
+    assert_eq!(out.findings[0].file, "src/handler.rs");
+}

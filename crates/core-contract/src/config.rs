@@ -6,9 +6,10 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::custom_rule::{RawCustomRule, parse_custom_rules};
 use crate::types::{DefaultFeaturesMode, Lang, RepoConfig, RustFeatureSelection};
 
-const ALLOWED_KEYS: &str = "languages, max_prod_file_lines, max_prod_file_lines_by_lang, layer_order, crate_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features";
+const ALLOWED_KEYS: &str = "languages, max_prod_file_lines, max_prod_file_lines_by_lang, layer_order, crate_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features, custom_rules";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -25,6 +26,7 @@ struct RawRepoConfig {
     rust_features: Vec<String>,
     rust_all_features: bool,
     rust_no_default_features: bool,
+    custom_rules: Vec<RawCustomRule>,
 }
 
 /// Loads `<root>/deslop.toml` if present, falling back to `RepoConfig::default()` if absent.
@@ -65,6 +67,7 @@ pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
     cfg.wire_dto_types = std::mem::take(&mut parsed.wire_dto_types);
     cfg.wire_client_dirs = std::mem::take(&mut parsed.wire_client_dirs);
     cfg.rust_feature_selection = build_feature_selection(&mut parsed)?;
+    cfg.custom_rules = parse_custom_rules(std::mem::take(&mut parsed.custom_rules))?;
 
     Ok(cfg)
 }
@@ -238,5 +241,32 @@ disabled_rules = []
         assert_eq!(present.max_prod_file_lines, 123);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_custom_rules_and_rejects_short_copy() {
+        let cfg = parse_repo_config(
+            r#"
+[[custom_rules]]
+id = "PROJ_NO_RAW_SQL"
+lang = "rust"
+severity = "error"
+forbid = "sql_query("
+glob = "src/**"
+summary = "Disallows raw dynamic SQL builders outside repository module."
+why = "Raw SQL string interpolation risks injection and bypasses prepared query helpers."
+fix = "Route queries through typed `db::queries::*` wrappers instead."
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.custom_rules.len(), 1);
+        assert_eq!(cfg.custom_rules[0].id, "PROJ_NO_RAW_SQL");
+        assert_eq!(cfg.custom_rules[0].lang, Some(Lang::Rust));
+
+        let bad = parse_repo_config(
+            "[[custom_rules]]\nid = \"PROJ_BAD\"\nforbid = \"x\"\nsummary = \"too short\"\nwhy = \"valid technical explanation here\"\nfix = \"valid technical fix here\"\n",
+        )
+        .unwrap_err();
+        assert!(bad.contains("summary"), "got: {bad}");
     }
 }

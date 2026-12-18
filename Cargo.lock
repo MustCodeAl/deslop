@@ -620,6 +620,7 @@ dependencies = [
  "core-contract",
  "core-runner",
  "core-scanner",
+ "rayon",
 ]
 
 [[package]]

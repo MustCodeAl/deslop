@@ -2,6 +2,8 @@
 
 mod args;
 mod args_mcp;
+mod args_sub;
+mod args_types;
 mod cmd_ai;
 mod cmd_arch;
 mod cmd_mcp;

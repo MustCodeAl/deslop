@@ -1,13 +1,14 @@
-//! Helper predicates and assumption counters shared by `scan_source`.
+//! Helper predicates and assumption counters shared by `scan::source`.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use core_contract::types::{Finding, Lang, Layer, Severity};
+use core_contract::types::Finding;
 use core_ratchet::reason::validate_reason;
 use core_scanner::rules::extract_reason_attr;
 use core_scanner::walker::ScannedFile;
 
-use crate::rules_catalog::RUST_RULES;
+use crate::rules_catalog::make_finding;
 use crate::strip::{StrippedLine, has_method_call, has_word};
 
 pub(crate) const BROAD_ALLOW_GROUPS: &[&str] = &[
@@ -354,10 +355,19 @@ pub(crate) fn has_piped_drain(full_code: &str) -> bool {
         || full_code.contains("stderr.as_mut()")
 }
 
+fn join_rel(dir: &str, child: &str) -> String {
+    if dir.is_empty() {
+        child.to_string()
+    } else {
+        format!("{dir}/{child}")
+    }
+}
+
 pub(crate) fn missing_mod_target(
     lines: &[StrippedLine],
     idx: usize,
     file: &ScannedFile,
+    path_index: &BTreeSet<&str>,
 ) -> Option<String> {
     let trimmed = lines[idx].code.trim();
     if idx > 0 && lines[idx - 1].code.contains("#[path") {
@@ -375,6 +385,18 @@ pub(crate) fn missing_mod_target(
     }
     let parent = file.abs_path.parent()?;
     let file_stem = file.abs_path.file_stem()?.to_str()?;
+    let rel_parent = file.rel_path.rsplit_once('/').map_or("", |(d, _)| d);
+    let rel_base = if matches!(file_stem, "lib" | "main" | "mod") {
+        rel_parent.to_string()
+    } else {
+        join_rel(rel_parent, file_stem)
+    };
+    let rel_rs = join_rel(&rel_base, &format!("{name}.rs"));
+    let rel_mod = join_rel(&rel_base, &format!("{name}/mod.rs"));
+    if path_index.contains(rel_rs.as_str()) || path_index.contains(rel_mod.as_str()) {
+        return None;
+    }
+
     let search_base = if matches!(file_stem, "lib" | "main" | "mod") {
         parent.to_path_buf()
     } else {
@@ -389,7 +411,11 @@ pub(crate) fn missing_mod_target(
     }
 }
 
-pub(crate) fn is_library_source(root: &Path, file: &ScannedFile) -> bool {
+pub(crate) fn is_library_source(
+    root: &Path,
+    file: &ScannedFile,
+    path_index: &BTreeSet<&str>,
+) -> bool {
     if file.rel_path.ends_with("/src/main.rs")
         || file.rel_path == "src/main.rs"
         || file.rel_path.contains("/src/bin/")
@@ -397,6 +423,20 @@ pub(crate) fn is_library_source(root: &Path, file: &ScannedFile) -> bool {
     {
         return false;
     }
+    let mut rel_cur = file.rel_path.rsplit_once('/').map(|(d, _)| d);
+    while let Some(dir_rel) = rel_cur {
+        let cargo_rel = join_rel(dir_rel, "Cargo.toml");
+        if path_index.contains(cargo_rel.as_str()) {
+            let lib_rel = join_rel(dir_rel, "src/lib.rs");
+            return path_index.contains(lib_rel.as_str()) || root.join(lib_rel).is_file();
+        }
+        rel_cur = if dir_rel.is_empty() {
+            None
+        } else {
+            Some(dir_rel.rsplit_once('/').map_or("", |(p, _)| p))
+        };
+    }
+
     let mut cur = file.abs_path.parent();
     while let Some(dir) = cur {
         if dir.join("Cargo.toml").is_file() {
@@ -408,39 +448,4 @@ pub(crate) fn is_library_source(root: &Path, file: &ScannedFile) -> bool {
         cur = dir.parent();
     }
     false
-}
-
-pub(crate) fn make_finding(
-    rule_id: &str,
-    file: &ScannedFile,
-    line: usize,
-    snippet: &str,
-) -> Finding {
-    let spec = RUST_RULES.iter().find(|r| r.id == rule_id);
-    let (severity, what, why, fix) = match spec {
-        Some(s) => (
-            s.default_severity,
-            s.summary.to_string(),
-            s.why.to_string(),
-            s.fix.to_string(),
-        ),
-        None => (
-            Severity::Warning,
-            format!("Rust static finding '{rule_id}'."),
-            "Static verification flagged this pattern.".to_string(),
-            "Refactor the flagged expression cleanly.".to_string(),
-        ),
-    };
-    Finding {
-        rule_id: rule_id.to_string(),
-        lang: Lang::Rust,
-        layer: Layer::StaticD0,
-        severity,
-        file: file.rel_path.clone(),
-        line,
-        what,
-        why,
-        fix,
-        snippet: snippet.to_string(),
-    }
 }

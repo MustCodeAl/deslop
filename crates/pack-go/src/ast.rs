@@ -2,11 +2,28 @@
 
 mod helpers;
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use core_contract::types::Finding;
 use core_scanner::walker::ScannedFile;
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Tree};
+
+thread_local! {
+    static GO_PARSER: RefCell<Option<Parser>> = const { RefCell::new(None) };
+}
+
+fn parse_go_tree(raw: &str) -> Option<Tree> {
+    GO_PARSER.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.is_none() {
+            let mut parser = Parser::new();
+            parser.set_language(&tree_sitter_go::LANGUAGE.into()).ok()?;
+            *guard = Some(parser);
+        }
+        guard.as_mut()?.parse(raw, None)
+    })
+}
 
 use self::helpers::{
     assigned_to_struct_field, composite_literal_has_field, detect_main_package,
@@ -23,9 +40,7 @@ pub(crate) fn scan_go_ast(
     raw: &str,
     raw_lines: &[&str],
 ) -> Option<Vec<Finding>> {
-    let mut parser = Parser::new();
-    parser.set_language(&tree_sitter_go::LANGUAGE.into()).ok()?;
-    let tree = parser.parse(raw, None)?;
+    let tree = parse_go_tree(raw)?;
     let root = tree.root_node();
     if root.has_error() {
         return None;

@@ -1,6 +1,7 @@
 //! Static D0 scanner for the Go `.go` source rules.
 
-use core_contract::types::{FileScope, Finding, Lang};
+use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang};
+use core_runner::pack::PackScan;
 use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
 
@@ -8,9 +9,9 @@ use crate::ast::scan_go_ast;
 use crate::rules_catalog::build_go_finding;
 use crate::strip::{GoStrippedLine, has_go_word, strip_go_file};
 
-/// Scans production `.go` files across all Go source rules.
+/// Scans production `.go` files in one parallel pass returning findings and escape-hatch counts.
 #[must_use]
-pub fn scan_go_sources(files: &[ScannedFile]) -> Vec<Finding> {
+pub fn scan_go_sources(files: &[ScannedFile]) -> PackScan {
     let go_files: Vec<&ScannedFile> = files
         .iter()
         .filter(|f| f.lang == Lang::Go && !f.is_manifest && f.scope == FileScope::Production)
@@ -20,25 +21,45 @@ pub fn scan_go_sources(files: &[ScannedFile]) -> Vec<Finding> {
         return go_files
             .par_iter()
             .map(|file| scan_single_go_file(file))
-            .collect::<Vec<Vec<Finding>>>()
-            .into_iter()
-            .flatten()
-            .collect();
+            .reduce(PackScan::default, |mut acc, item| {
+                acc.findings.extend(item.findings);
+                acc.assumptions.allow_attributes = acc
+                    .assumptions
+                    .allow_attributes
+                    .saturating_add(item.assumptions.allow_attributes);
+                acc
+            });
     }
 
-    let mut out = Vec::new();
+    let mut out = PackScan::default();
     for file in go_files {
-        out.extend(scan_single_go_file(file));
+        let item = scan_single_go_file(file);
+        out.findings.extend(item.findings);
+        out.assumptions.allow_attributes = out
+            .assumptions
+            .allow_attributes
+            .saturating_add(item.assumptions.allow_attributes);
     }
     out
 }
 
-fn scan_single_go_file(file: &ScannedFile) -> Vec<Finding> {
+fn scan_single_go_file(file: &ScannedFile) -> PackScan {
     let Some(raw) = read_file_text(file) else {
-        return Vec::new();
+        return PackScan::default();
     };
     let raw_lines: Vec<&str> = raw.lines().collect();
-    scan_go_content(file, raw, &raw_lines)
+    let nolints = raw_lines
+        .iter()
+        .filter(|l| l.contains("//nolint") || l.contains("// nolint"))
+        .count();
+    let assumptions = CodeAssumptions {
+        allow_attributes: nolints,
+        ..CodeAssumptions::default()
+    };
+    PackScan {
+        findings: scan_go_content(file, raw, &raw_lines),
+        assumptions,
+    }
 }
 
 pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str]) -> Vec<Finding> {

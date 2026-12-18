@@ -13,11 +13,12 @@ use std::fs;
 use std::path::Path;
 
 use core_contract::hash::fnv1a_64_hex;
-use core_contract::types::{CodeAssumptions, FileScope, Lang, RuleProbe, RuleSpec, StepResult};
+use core_contract::types::{Lang, RuleProbe, RuleSpec, StepResult};
 use core_io::probe_tool;
 use core_runner::pack::{
     DoctorCheck, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
 };
+use core_scanner::workspace_roots::WorkspaceRoots;
 
 /// Go verification pack.
 #[derive(Debug, Clone, Copy, Default)]
@@ -39,29 +40,14 @@ impl LanguagePack for GoPack {
     fn detect(&self, root: &Path) -> bool {
         root.join("go.mod").is_file()
             || root.join("go.work").is_file()
-            || !build_gate::discover_go_module_roots(root).is_empty()
+            || !WorkspaceRoots::discover_on_disk(root).go_roots().is_empty()
     }
 
     fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {
-        let mut findings = scan_source::scan_go_sources(ctx.files);
-        findings.extend(arch_boundary::check_go_arch_boundaries(ctx.root, ctx.files));
-
-        let mut assumptions = CodeAssumptions::default();
-        for file in ctx.files {
-            if file.lang != Lang::Go || file.is_manifest || file.scope != FileScope::Production {
-                continue;
-            }
-            if let Some(raw) = core_scanner::walker::read_file_text(file) {
-                assumptions.allow_attributes += raw
-                    .lines()
-                    .filter(|l| l.contains("//nolint") || l.contains("// nolint"))
-                    .count();
-            }
-        }
-        PackScan {
-            findings,
-            assumptions,
-        }
+        let mut scan = scan_source::scan_go_sources(ctx.files);
+        scan.findings
+            .extend(arch_boundary::check_go_arch_boundaries(ctx.root, ctx.files));
+        scan
     }
 
     fn collect_provenance(
@@ -73,8 +59,20 @@ impl LanguagePack for GoPack {
             tools.insert("go".to_string(), go_ver);
         }
         let mut locks = BTreeMap::new();
-        if let Ok(bytes) = fs::read(root.join("go.sum")) {
-            locks.insert("go.sum".to_string(), fnv1a_64_hex(&bytes));
+        for sub in WorkspaceRoots::discover_on_disk(root).go_roots() {
+            let sum_path = if sub.is_empty() {
+                root.join("go.sum")
+            } else {
+                root.join(sub).join("go.sum")
+            };
+            if let Ok(bytes) = fs::read(sum_path) {
+                let key = if sub.is_empty() {
+                    "go.sum".to_string()
+                } else {
+                    format!("{sub}/go.sum")
+                };
+                locks.insert(key, fnv1a_64_hex(&bytes));
+            }
         }
         (tools, locks)
     }

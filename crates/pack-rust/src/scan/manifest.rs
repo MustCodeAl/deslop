@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use core_contract::types::{Finding, Lang, Layer, Severity};
+use core_contract::types::{Finding, Lang};
 use core_scanner::walker::{ScannedFile, read_file_text};
 
-use crate::rules_catalog::RUST_RULES;
+use crate::rules_catalog::make_finding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CrateKind {
@@ -62,7 +62,7 @@ fn scan_single_manifest(
                 && let Some(sub_crate) = section_subtable_crate(&section)
                 && (sub_crate == "openssl" || sub_crate == "openssl-sys")
             {
-                findings.push(manifest_finding(
+                findings.push(make_finding(
                     "RUST_OPENSSL_SYS_DEP",
                     file,
                     idx + 1,
@@ -87,7 +87,7 @@ fn scan_single_manifest(
             && lhs.trim() == "overflow-checks"
             && rhs.trim() == "false"
         {
-            findings.push(manifest_finding(
+            findings.push(make_finding(
                 "RUST_OVERFLOW_CHECKS_DISABLED",
                 file,
                 start_line,
@@ -108,7 +108,7 @@ fn scan_single_manifest(
                 && !contains_kv(&block, "rev")
                 && !contains_kv(&block, "tag")
             {
-                findings.push(manifest_finding(
+                findings.push(make_finding(
                     "RUST_UNPINNED_GIT_DEP",
                     file,
                     start_line,
@@ -119,7 +119,7 @@ fn scan_single_manifest(
             if (subtable_crate.is_some() && dep_key == "version" && is_wildcard_str(rhs_trim))
                 || is_wildcard_dep(rhs_trim)
             {
-                findings.push(manifest_finding(
+                findings.push(make_finding(
                     "RUST_WILDCARD_DEP_VERSION",
                     file,
                     start_line,
@@ -131,7 +131,7 @@ fn scan_single_manifest(
                 && effective_crate == "tokio"
                 && (block.contains("\"full\"") || block.contains("'full'"))
             {
-                findings.push(manifest_finding(
+                findings.push(make_finding(
                     "RUST_TOKIO_FULL_IN_LIB",
                     file,
                     start_line,
@@ -142,7 +142,7 @@ fn scan_single_manifest(
             if subtable_crate.is_none()
                 && (effective_crate == "openssl" || effective_crate == "openssl-sys")
             {
-                findings.push(manifest_finding(
+                findings.push(make_finding(
                     "RUST_OPENSSL_SYS_DEP",
                     file,
                     start_line,
@@ -271,34 +271,4 @@ fn has_unclosed_delims(text: &str) -> bool {
         }
     }
     braces > 0 || brackets > 0
-}
-
-fn manifest_finding(rule_id: &str, file: &ScannedFile, line: usize, snippet: &str) -> Finding {
-    let spec = RUST_RULES.iter().find(|r| r.id == rule_id);
-    let (severity, what, why, fix) = match spec {
-        Some(s) => (
-            s.default_severity,
-            s.summary.to_string(),
-            s.why.to_string(),
-            s.fix.to_string(),
-        ),
-        None => (
-            Severity::Warning,
-            format!("Cargo manifest finding '{rule_id}'."),
-            "Manifest check flagged this dependency or profile entry.".to_string(),
-            "Fix the flagged Cargo.toml field.".to_string(),
-        ),
-    };
-    Finding {
-        rule_id: rule_id.to_string(),
-        lang: Lang::Rust,
-        layer: Layer::StaticD0,
-        severity,
-        file: file.rel_path.clone(),
-        line,
-        what,
-        why,
-        fix,
-        snippet: snippet.to_string(),
-    }
 }

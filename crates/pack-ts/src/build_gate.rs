@@ -1,17 +1,35 @@
-//! Post-build D1 TypeScript checks (`tsc --noEmit`, `oxlint`/`biome`/`eslint`, `knip`).
+//! Post-build D1 TypeScript checks (`tsc --noEmit`, `oxlint`/`biome`/`eslint`, `knip`) across root and nested monorepo projects.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use core_contract::types::{Layer, Status, StepResult};
-use core_io::{probe_tool, run_command_bounded};
+use core_contract::types::{Status, StepResult};
+use core_io::probe_tool;
 use core_runner::pack::{FailFastMode, GateContext, missing_tool_step};
+use core_runner::step_exec::{qualify_step_name, run_bounded_step, should_skip_step};
+use core_scanner::workspace_roots::WorkspaceRoots;
 
-const STEP_TIMEOUT_MS: u64 = 180_000;
-
-/// Runs TypeScript D1 verification steps honoring `--skip` and `--fail-fast`.
+/// Runs TypeScript D1 verification steps across discovered TS roots honoring `--skip` and `--fail-fast`.
 #[must_use]
 pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
-    type TsStepFn = fn(&GateContext<'_>) -> StepResult;
+    let discovered = WorkspaceRoots::discover_on_disk(ctx.root);
+    let ts_roots = discovered.ts_roots();
+    let targets: Vec<(String, PathBuf)> = if ts_roots.is_empty() {
+        vec![(String::new(), ctx.root.to_path_buf())]
+    } else {
+        ts_roots
+            .iter()
+            .map(|sub| {
+                let path = if sub.is_empty() {
+                    ctx.root.to_path_buf()
+                } else {
+                    ctx.root.join(sub)
+                };
+                (sub.clone(), path)
+            })
+            .collect()
+    };
+
+    type TsStepFn = fn(&Path) -> StepResult;
     let planned: &[(&str, TsStepFn)] = &[
         ("ts_typecheck", run_typecheck_step),
         ("ts_lint", run_lint_step),
@@ -19,38 +37,42 @@ pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
     ];
 
     let mut steps = Vec::new();
-    for (name, func) in planned {
-        if ctx.skip_steps.iter().any(|s| s == name) {
-            continue;
-        }
-        let res = func(ctx);
-        let failed = res.status == Status::Fail;
-        steps.push(res);
-        if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
-            break;
+    for (sub, target_root) in &targets {
+        for (name, func) in planned {
+            let qualified = qualify_step_name(name, sub);
+            if should_skip_step(ctx.skip_steps, name, &qualified) {
+                continue;
+            }
+            let mut res = func(target_root);
+            res.name = qualified;
+            let failed = res.status == Status::Fail;
+            steps.push(res);
+            if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
+                return steps;
+            }
         }
     }
     steps
 }
 
-fn run_typecheck_step(ctx: &GateContext<'_>) -> StepResult {
-    if probe_tool("tsc", "--version", ctx.root).is_some() {
-        return run_cmd_step(
+fn run_typecheck_step(root: &Path) -> StepResult {
+    if probe_tool("tsc", "--version", root).is_some() {
+        return run_bounded_step(
             "ts_typecheck",
             "tsc",
             &["--noEmit"],
-            ctx.root,
+            root,
             "`tsc --noEmit` passed cleanly",
             "`tsc --noEmit` reported TypeScript type errors.",
         );
     }
-    let local_tsc = ctx.root.join("node_modules/.bin/tsc");
+    let local_tsc = root.join("node_modules/.bin/tsc");
     if local_tsc.is_file() {
-        return run_cmd_step(
+        return run_bounded_step(
             "ts_typecheck",
             &local_tsc.to_string_lossy(),
             &["--noEmit"],
-            ctx.root,
+            root,
             "`tsc --noEmit` passed cleanly",
             "`tsc --noEmit` reported TypeScript type errors.",
         );
@@ -61,33 +83,33 @@ fn run_typecheck_step(ctx: &GateContext<'_>) -> StepResult {
     )
 }
 
-fn run_lint_step(ctx: &GateContext<'_>) -> StepResult {
-    if probe_tool("oxlint", "--version", ctx.root).is_some() {
-        return run_cmd_step(
+fn run_lint_step(root: &Path) -> StepResult {
+    if probe_tool("oxlint", "--version", root).is_some() {
+        return run_bounded_step(
             "ts_lint",
             "oxlint",
             &["."],
-            ctx.root,
+            root,
             "`oxlint` passed cleanly",
             "`oxlint` reported TypeScript lint errors.",
         );
     }
-    if probe_tool("biome", "--version", ctx.root).is_some() {
-        return run_cmd_step(
+    if probe_tool("biome", "--version", root).is_some() {
+        return run_bounded_step(
             "ts_lint",
             "biome",
             &["check", "."],
-            ctx.root,
+            root,
             "`biome check` passed cleanly",
             "`biome check` reported lint or formatting issues.",
         );
     }
-    if probe_tool("eslint", "--version", ctx.root).is_some() {
-        return run_cmd_step(
+    if probe_tool("eslint", "--version", root).is_some() {
+        return run_bounded_step(
             "ts_lint",
             "eslint",
             &["."],
-            ctx.root,
+            root,
             "`eslint` passed cleanly",
             "`eslint` reported lint violations.",
         );
@@ -95,76 +117,16 @@ fn run_lint_step(ctx: &GateContext<'_>) -> StepResult {
     missing_tool_step("ts_lint", "bun add -d oxlint (or biome / eslint)")
 }
 
-fn run_knip_step(ctx: &GateContext<'_>) -> StepResult {
-    if probe_tool("knip", "--version", ctx.root).is_some() {
-        return run_cmd_step(
+fn run_knip_step(root: &Path) -> StepResult {
+    if probe_tool("knip", "--version", root).is_some() {
+        return run_bounded_step(
             "ts_knip",
             "knip",
             &[],
-            ctx.root,
+            root,
             "`knip` found zero unused TypeScript files or exports",
             "`knip` found dead files, exports, or unused dependencies.",
         );
     }
     missing_tool_step("ts_knip", "bun add -d knip")
-}
-
-fn run_cmd_step(
-    name: &str,
-    program: &str,
-    args: &[&str],
-    root: &Path,
-    ok_summary: &str,
-    fail_summary: &str,
-) -> StepResult {
-    match run_command_bounded(program, args, root, STEP_TIMEOUT_MS) {
-        Ok(out) if out.timed_out => StepResult {
-            name: name.to_string(),
-            layer: Layer::BuildD1,
-            status: Status::Fail,
-            duration_ms: out.duration_ms,
-            summary: format!("Step timed out after {STEP_TIMEOUT_MS} ms running `{program}`."),
-            details: Vec::new(),
-            test_counts: None,
-        },
-        Ok(out) if out.exit_code == Some(0) => StepResult {
-            name: name.to_string(),
-            layer: Layer::BuildD1,
-            status: Status::Pass,
-            duration_ms: out.duration_ms,
-            summary: ok_summary.to_string(),
-            details: Vec::new(),
-            test_counts: None,
-        },
-        Ok(out) => {
-            let mut lines: Vec<String> = out
-                .stderr
-                .lines()
-                .chain(out.stdout.lines())
-                .filter(|l| !l.trim().is_empty())
-                .map(ToString::to_string)
-                .collect();
-            if lines.len() > 20 {
-                lines.drain(0..lines.len() - 20);
-            }
-            StepResult {
-                name: name.to_string(),
-                layer: Layer::BuildD1,
-                status: Status::Fail,
-                duration_ms: out.duration_ms,
-                summary: fail_summary.to_string(),
-                details: lines,
-                test_counts: None,
-            }
-        }
-        Err(err) => StepResult {
-            name: name.to_string(),
-            layer: Layer::BuildD1,
-            status: Status::Fail,
-            duration_ms: 0,
-            summary: err,
-            details: Vec::new(),
-            test_counts: None,
-        },
-    }
 }

@@ -12,11 +12,12 @@ use std::fs;
 use std::path::Path;
 
 use core_contract::hash::fnv1a_64_hex;
-use core_contract::types::{CodeAssumptions, FileScope, Lang, RuleProbe, RuleSpec, StepResult};
+use core_contract::types::{Lang, RuleProbe, RuleSpec, StepResult};
 use core_io::probe_tool;
 use core_runner::pack::{
     DoctorCheck, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
 };
+use core_scanner::workspace_roots::WorkspaceRoots;
 
 /// TypeScript verification pack.
 #[derive(Debug, Clone, Copy, Default)]
@@ -36,35 +37,11 @@ impl LanguagePack for TypeScriptPack {
     }
 
     fn detect(&self, root: &Path) -> bool {
-        root.join("package.json").is_file() || root.join("tsconfig.json").is_file()
+        !WorkspaceRoots::discover_on_disk(root).ts_roots().is_empty()
     }
 
     fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {
-        let findings = scan_source::scan_ts_sources(ctx.files);
-        let mut assumptions = CodeAssumptions::default();
-        for file in ctx.files {
-            if file.lang != Lang::TypeScript
-                || file.is_manifest
-                || file.scope != FileScope::Production
-            {
-                continue;
-            }
-            if let Some(raw) = core_scanner::walker::read_file_text(file) {
-                assumptions.allow_attributes += raw
-                    .lines()
-                    .filter(|l| {
-                        l.contains("@ts-ignore")
-                            || l.contains("@ts-expect-error")
-                            || l.contains("@ts-nocheck")
-                            || l.contains("eslint-disable")
-                    })
-                    .count();
-            }
-        }
-        PackScan {
-            findings,
-            assumptions,
-        }
+        scan_source::scan_ts_sources(ctx.files)
     }
 
     fn collect_provenance(
@@ -79,9 +56,21 @@ impl LanguagePack for TypeScriptPack {
             tools.insert("node".to_string(), node);
         }
         let mut locks = BTreeMap::new();
-        for lock_name in ["bun.lock", "package-lock.json", "pnpm-lock.yaml"] {
-            if let Ok(bytes) = fs::read(root.join(lock_name)) {
-                locks.insert(lock_name.to_string(), fnv1a_64_hex(&bytes));
+        for sub in WorkspaceRoots::discover_on_disk(root).ts_roots() {
+            let sub_root = if sub.is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(sub)
+            };
+            for lock_name in ["bun.lock", "package-lock.json", "pnpm-lock.yaml"] {
+                if let Ok(bytes) = fs::read(sub_root.join(lock_name)) {
+                    let key = if sub.is_empty() {
+                        lock_name.to_string()
+                    } else {
+                        format!("{sub}/{lock_name}")
+                    };
+                    locks.insert(key, fnv1a_64_hex(&bytes));
+                }
             }
         }
         (tools, locks)

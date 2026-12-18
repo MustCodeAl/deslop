@@ -1,19 +1,18 @@
 //! Live `deslop selftest` verification proving static rules and receipt diffs catch real defects.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use core_contract::types::{
-    AuditSummary, CodeAssumptions, Lang, RuleProbe, Status, TestCounts, VerificationReceipt,
-};
-use core_receipt::diff::diff_receipts;
+use core_contract::types::{Lang, RuleProbe};
 use serde_json::{Map, Value, json};
 
 use crate::pack::LanguagePack;
 use crate::runner::{CheckOptions, run_check};
-use crate::selftest_fixtures::{PLANTED_FIXTURES, PlantedFixture};
+use crate::selftest_fixtures::{
+    PLANTED_FIXTURES, PlantedFixture, run_receipt_regression_probe, run_test_shrink_probe,
+};
+pub use crate::selftest_fixtures::{SelftestOutcome, SelftestRow};
 
 static SELFTEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -24,44 +23,6 @@ pub enum SelftestKeepMode {
     Cleanup,
     /// Preserve the scratch directory on disk for manual inspection.
     Keep,
-}
-
-/// Outcome for a single planted broken+clean verification probe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SelftestOutcome {
-    /// Broken variant was caught by its exact expected check AND clean variant passed.
-    Caught,
-    /// Broken variant failed to trigger the expected check.
-    Missed,
-    /// Broken variant was caught, but the clean counterpart falsely triggered the check.
-    FalsePositive,
-}
-
-impl SelftestOutcome {
-    /// Stable lowercase label for JSON and human output.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Caught => "caught",
-            Self::Missed => "missed",
-            Self::FalsePositive => "false-positive",
-        }
-    }
-}
-
-/// Single row in a `deslop selftest` report.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelftestRow {
-    /// Stable test identifier.
-    pub id: &'static str,
-    /// Target language or subsystem.
-    pub lang: &'static str,
-    /// Expected rule ID or check name that must reject the broken fixture.
-    pub expected_check: &'static str,
-    /// Probe outcome.
-    pub outcome: SelftestOutcome,
-    /// Concise explanation of what happened.
-    pub detail: String,
 }
 
 /// Complete report returned by `run_selftest`.
@@ -339,113 +300,6 @@ fn write_probe_tree(dir: &Path, files: &[(&str, &str)]) -> Result<(), String> {
         fs::write(&full, content).map_err(|e| e.to_string())?;
     }
     Ok(())
-}
-
-fn run_receipt_regression_probe() -> SelftestRow {
-    let base = sample_receipt(ReceiptTaintState::Clean, 0, TestCounts::default());
-    let tainted_head = sample_receipt(ReceiptTaintState::Tainted, 1, TestCounts::default());
-    let regressed_diff = diff_receipts(&base, &tainted_head);
-    let clean_diff = diff_receipts(&base, &base);
-    probe_diff_pair(
-        "receipt-taint-regression",
-        &regressed_diff,
-        &clean_diff,
-        "Tainted/unsafe head rejected; identical clean head passed.",
-        "diff_receipts failed to block tainted/unsafe regression.",
-    )
-}
-
-fn run_test_shrink_probe() -> SelftestRow {
-    let base = sample_receipt(
-        ReceiptTaintState::Clean,
-        0,
-        TestCounts {
-            passed: 20,
-            ignored: 0,
-        },
-    );
-    let shrunk = sample_receipt(
-        ReceiptTaintState::Clean,
-        0,
-        TestCounts {
-            passed: 15,
-            ignored: 1,
-        },
-    );
-    let regressed_diff = diff_receipts(&base, &shrunk);
-    let clean_diff = diff_receipts(&base, &base);
-    probe_diff_pair(
-        "receipt-test-shrink-regression",
-        &regressed_diff,
-        &clean_diff,
-        "Shrunk passing test count and added #[ignore] rejected; stable counts passed.",
-        "diff_receipts failed to block deleted/ignored tests.",
-    )
-}
-
-fn probe_diff_pair(
-    id: &'static str,
-    bad: &core_receipt::diff::ReceiptDiff,
-    good: &core_receipt::diff::ReceiptDiff,
-    ok_msg: &str,
-    miss_msg: &str,
-) -> SelftestRow {
-    let (outcome, detail) = if !bad.regressed {
-        (SelftestOutcome::Missed, miss_msg.to_string())
-    } else if good.regressed {
-        (
-            SelftestOutcome::FalsePositive,
-            "diff_receipts falsely flagged identical clean receipts.".to_string(),
-        )
-    } else {
-        (SelftestOutcome::Caught, ok_msg.to_string())
-    };
-    SelftestRow {
-        id,
-        lang: "receipt",
-        expected_check: "diff_receipts",
-        outcome,
-        detail,
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ReceiptTaintState {
-    Clean,
-    Tainted,
-}
-
-fn sample_receipt(
-    state: ReceiptTaintState,
-    unsafe_blocks: usize,
-    tests: TestCounts,
-) -> VerificationReceipt {
-    let tainted = state == ReceiptTaintState::Tainted;
-    VerificationReceipt {
-        schema_version: 1,
-        generated_at: "2026-12-10T00:00:00Z".to_string(),
-        git_head: Some("0000000".to_string()),
-        git_dirty: false,
-        toolchain_versions: BTreeMap::new(),
-        lockfile_hashes: BTreeMap::new(),
-        status: Status::Pass,
-        tainted,
-        taint_reasons: if tainted {
-            vec!["Optional check skipped".to_string()]
-        } else {
-            Vec::new()
-        },
-        verified_steps: vec!["static_audit".to_string()],
-        failed_steps: Vec::new(),
-        degraded_steps: Vec::new(),
-        skipped_steps: Vec::new(),
-        assumptions: CodeAssumptions {
-            unsafe_blocks,
-            ..CodeAssumptions::default()
-        },
-        audit: AuditSummary::default(),
-        tests,
-    }
 }
 
 #[cfg(test)]

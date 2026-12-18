@@ -70,13 +70,13 @@ fn is_valid_ymd(date: &str) -> bool {
     {
         return false;
     }
-    let Ok(year) = date[0..4].parse::<u32>() else {
+    let Some(year) = date.get(0..4).and_then(|s| s.parse::<u32>().ok()) else {
         return false;
     };
-    let Ok(month) = date[5..7].parse::<u32>() else {
+    let Some(month) = date.get(5..7).and_then(|s| s.parse::<u32>().ok()) else {
         return false;
     };
-    let Ok(day) = date[8..10].parse::<u32>() else {
+    let Some(day) = date.get(8..10).and_then(|s| s.parse::<u32>().ok()) else {
         return false;
     };
     if !(1..=12).contains(&month) || day == 0 {

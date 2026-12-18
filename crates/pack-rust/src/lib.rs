@@ -8,12 +8,11 @@ pub mod deps;
 pub mod doctor_init;
 pub mod local_api;
 pub mod rules_catalog;
-mod scan_checks;
-mod scan_idioms;
-pub mod scan_manifest;
-pub mod scan_source;
+pub mod scan;
 pub mod strip;
 pub mod timings;
+
+pub use scan::{manifest as scan_manifest, source as scan_source};
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -25,6 +24,7 @@ use core_io::probe_tool;
 use core_runner::pack::{
     DoctorCheck, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
 };
+use core_scanner::workspace_roots::WorkspaceRoots;
 
 /// Rust verification pack.
 #[derive(Debug, Clone, Copy, Default)]
@@ -45,12 +45,15 @@ impl LanguagePack for RustPack {
 
     fn detect(&self, root: &Path) -> bool {
         root.join("Cargo.toml").is_file()
+            || !WorkspaceRoots::discover_on_disk(root)
+                .rust_roots()
+                .is_empty()
     }
 
     fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {
-        let mut scan = scan_source::scan_rust_sources(ctx.root, ctx.files);
+        let mut scan = scan::source::scan_rust_sources(ctx.root, ctx.files);
         scan.findings
-            .extend(scan_manifest::scan_cargo_manifests(ctx.root, ctx.files));
+            .extend(scan::manifest::scan_cargo_manifests(ctx.root, ctx.files));
         scan
     }
 
@@ -66,9 +69,20 @@ impl LanguagePack for RustPack {
             tools.insert("cargo".to_string(), cargo);
         }
         let mut locks = BTreeMap::new();
-        let lock_path = root.join("Cargo.lock");
-        if let Ok(bytes) = fs::read(&lock_path) {
-            locks.insert("Cargo.lock".to_string(), fnv1a_64_hex(&bytes));
+        for sub in WorkspaceRoots::discover_on_disk(root).rust_roots() {
+            let lock_path = if sub.is_empty() {
+                root.join("Cargo.lock")
+            } else {
+                root.join(sub).join("Cargo.lock")
+            };
+            if let Ok(bytes) = fs::read(&lock_path) {
+                let key = if sub.is_empty() {
+                    "Cargo.lock".to_string()
+                } else {
+                    format!("{sub}/Cargo.lock")
+                };
+                locks.insert(key, fnv1a_64_hex(&bytes));
+            }
         }
         (tools, locks)
     }

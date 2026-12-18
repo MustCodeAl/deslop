@@ -3,7 +3,8 @@
 mod probes;
 pub use probes::RUST_PROBES;
 
-use core_contract::types::{Lang, Layer, RuleSpec, Severity};
+use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
+use core_scanner::walker::ScannedFile;
 
 /// All 36 Rust D0 rules (31 source rules + 5 `Cargo.toml` manifest rules).
 pub const RUST_RULES: &[RuleSpec] = &[
@@ -332,6 +333,42 @@ pub const RUST_RULES: &[RuleSpec] = &[
         fix: "Fix and enable the test, or explain the external constraint in `#[ignore = \"Requires live Postgres socket in CI\"]` (>= 12 chars).",
     },
 ];
+
+/// Builds a typed Rust finding using metadata from `RUST_RULES`.
+pub(crate) fn make_finding(
+    rule_id: &str,
+    file: &ScannedFile,
+    line: usize,
+    snippet: &str,
+) -> Finding {
+    let spec = RUST_RULES.iter().find(|r| r.id == rule_id);
+    let (severity, what, why, fix) = match spec {
+        Some(s) => (
+            s.default_severity,
+            s.summary.to_string(),
+            s.why.to_string(),
+            s.fix.to_string(),
+        ),
+        None => (
+            Severity::Warning,
+            format!("Rust static finding '{rule_id}'."),
+            "Static verification flagged this pattern.".to_string(),
+            "Refactor the flagged expression cleanly.".to_string(),
+        ),
+    };
+    Finding {
+        rule_id: rule_id.to_string(),
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        severity,
+        file: file.rel_path.clone(),
+        line,
+        what,
+        why,
+        fix,
+        snippet: snippet.to_string(),
+    }
+}
 
 #[cfg(test)]
 mod tests {

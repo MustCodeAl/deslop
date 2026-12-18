@@ -6,66 +6,48 @@ use std::path::{Path, PathBuf};
 use core_contract::types::{Layer, Status, StepResult};
 use core_io::{probe_tool, run_command_bounded};
 use core_runner::pack::{FailFastMode, GateContext, missing_tool_step};
+use core_runner::step_exec::{
+    GATE_STEP_TIMEOUT_MS, qualify_step_name, run_bounded_step, should_skip_step,
+};
+use core_scanner::workspace_roots::WorkspaceRoots;
 
-const STEP_TIMEOUT_MS: u64 = 180_000;
-
-/// Discovers Go module roots (`go.mod`) at `root` or up to 3 levels deep in monorepos
-/// (skipping `archive`, `target`, `node_modules`, `vendor`, `third_party`, hidden dirs).
+/// Discovers Go module roots (`go.mod`) at `root` and nested subdirectories up to 3 levels deep.
 #[must_use]
 pub fn discover_go_module_roots(root: &Path) -> Vec<PathBuf> {
-    if root.join("go.mod").is_file() {
-        return vec![root.to_path_buf()];
-    }
-    let mut found = Vec::new();
-    collect_nested_go_mods(root, 0, &mut found);
-    found.sort();
-    found
-}
-
-fn collect_nested_go_mods(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > 3 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if path.is_dir() {
-            if name_str.starts_with('.')
-                || matches!(
-                    name_str.as_ref(),
-                    "archive"
-                        | "target"
-                        | "node_modules"
-                        | "vendor"
-                        | "third_party"
-                        | "build"
-                        | "dist"
-                )
-            {
-                continue;
-            }
-            if path.join("go.mod").is_file() {
-                out.push(path);
+    WorkspaceRoots::discover_on_disk(root)
+        .go_roots()
+        .iter()
+        .map(|sub| {
+            if sub.is_empty() {
+                root.to_path_buf()
             } else {
-                collect_nested_go_mods(&path, depth + 1, out);
+                root.join(sub)
             }
-        }
-    }
+        })
+        .collect()
 }
 
-/// Runs Go D1 checks across root or discovered monorepo Go modules honoring `--skip` and `--fail-fast`.
+/// Runs Go D1 checks across root and discovered monorepo Go modules honoring `--skip` and `--fail-fast`.
 #[must_use]
 pub fn run_go_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
-    let mod_roots = discover_go_module_roots(ctx.root);
-    let targets: Vec<PathBuf> = if mod_roots.is_empty() {
-        vec![ctx.root.to_path_buf()]
+    let discovered = WorkspaceRoots::discover_on_disk(ctx.root);
+    let go_roots = discovered.go_roots();
+    let targets: Vec<(String, PathBuf)> = if go_roots.is_empty() {
+        vec![(String::new(), ctx.root.to_path_buf())]
     } else {
-        mod_roots
+        go_roots
+            .iter()
+            .map(|sub| {
+                let path = if sub.is_empty() {
+                    ctx.root.to_path_buf()
+                } else {
+                    ctx.root.join(sub)
+                };
+                (sub.clone(), path)
+            })
+            .collect()
     };
+
     type GoStepFn = fn(&Path) -> StepResult;
     let planned: &[(&str, GoStepFn)] = &[
         ("go_fmt", run_gofmt_step),
@@ -79,26 +61,20 @@ pub fn run_go_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
     ];
 
     let mut steps = Vec::new();
-    for mod_root in &targets {
+    for (sub, mod_root) in &targets {
         let has_mygo = mod_root.join("go.mod").is_file()
             && fs::read_to_string(mod_root.join("go.mod"))
                 .is_ok_and(|raw| raw.contains("github.com/egoist/mygo/cmd/mygo"));
-        let suffix = mod_root
-            .strip_prefix(ctx.root)
-            .ok()
-            .and_then(|p| p.to_str())
-            .filter(|s| !s.is_empty());
         for (name, func) in planned {
             if *name == "go_mygo_vet" && !has_mygo {
                 continue;
             }
-            if ctx.skip_steps.iter().any(|s| s == name) {
+            let qualified = qualify_step_name(name, sub);
+            if should_skip_step(ctx.skip_steps, name, &qualified) {
                 continue;
             }
             let mut res = func(mod_root);
-            if let Some(sub) = suffix {
-                res.name = format!("{name}({sub})");
-            }
+            res.name = qualified;
             let failed = res.status == Status::Fail;
             steps.push(res);
             if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
@@ -113,7 +89,7 @@ fn run_gofmt_step(root: &Path) -> StepResult {
     if probe_tool("gofmt", "-h", root).is_none() && probe_tool("go", "version", root).is_none() {
         return missing_tool_step("go_fmt", "https://go.dev/dl/");
     }
-    match run_command_bounded("gofmt", &["-l", "."], root, STEP_TIMEOUT_MS) {
+    match run_command_bounded("gofmt", &["-l", "."], root, GATE_STEP_TIMEOUT_MS) {
         Ok(out) if out.exit_code == Some(0) && out.stdout.trim().is_empty() => StepResult {
             name: "go_fmt".to_string(),
             layer: Layer::BuildD1,
@@ -153,7 +129,7 @@ fn run_govet_step(root: &Path) -> StepResult {
     if probe_tool("go", "version", root).is_none() {
         return missing_tool_step("go_vet", "https://go.dev/dl/");
     }
-    run_cmd_step(
+    run_bounded_step(
         "go_vet",
         "go",
         &["vet", "./..."],
@@ -167,7 +143,7 @@ fn run_mygovet_step(root: &Path) -> StepResult {
     if probe_tool("go", "version", root).is_none() {
         return missing_tool_step("go_mygo_vet", "https://go.dev/dl/");
     }
-    run_cmd_step(
+    run_bounded_step(
         "go_mygo_vet",
         "go",
         &["tool", "mygo", "vet", "."],
@@ -184,7 +160,7 @@ fn run_deadcode_step(root: &Path) -> StepResult {
             "go install golang.org/x/tools/cmd/deadcode@latest",
         );
     }
-    match run_command_bounded("deadcode", &["-test", "./..."], root, STEP_TIMEOUT_MS) {
+    match run_command_bounded("deadcode", &["-test", "./..."], root, GATE_STEP_TIMEOUT_MS) {
         Ok(out) if out.exit_code == Some(0) && out.stdout.trim().is_empty() => StepResult {
             name: "go_deadcode".to_string(),
             layer: Layer::BuildD1,
@@ -226,7 +202,7 @@ fn run_gotest_race_step(root: &Path) -> StepResult {
     if probe_tool("go", "version", root).is_none() {
         return missing_tool_step("go_test_race", "https://go.dev/dl/");
     }
-    run_cmd_step(
+    run_bounded_step(
         "go_test_race",
         "go",
         &["test", "-race", "./..."],
@@ -243,7 +219,7 @@ fn run_golangci_step(root: &Path) -> StepResult {
             "brew install golangci-lint or go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest",
         );
     }
-    run_cmd_step(
+    run_bounded_step(
         "go_golangci_lint",
         "golangci-lint",
         &["run"],
@@ -266,7 +242,7 @@ fn run_goarchlint_step(root: &Path) -> StepResult {
             "go install github.com/fe3dback/go-arch-lint/v3@latest",
         );
     }
-    run_cmd_step(
+    run_bounded_step(
         "go_arch_lint",
         "go-arch-lint",
         &["check"],
@@ -283,7 +259,7 @@ fn run_govulncheck_step(root: &Path) -> StepResult {
             "go install golang.org/x/vuln/cmd/govulncheck@latest",
         );
     }
-    run_cmd_step(
+    run_bounded_step(
         "go_govulncheck",
         "govulncheck",
         &["./..."],
@@ -291,64 +267,4 @@ fn run_govulncheck_step(root: &Path) -> StepResult {
         "`govulncheck ./...` found no reachable Go vulnerabilities",
         "`govulncheck ./...` detected reachable vulnerable dependencies.",
     )
-}
-
-fn run_cmd_step(
-    name: &str,
-    program: &str,
-    args: &[&str],
-    root: &Path,
-    ok_summary: &str,
-    fail_summary: &str,
-) -> StepResult {
-    match run_command_bounded(program, args, root, STEP_TIMEOUT_MS) {
-        Ok(out) if out.timed_out => StepResult {
-            name: name.to_string(),
-            layer: Layer::BuildD1,
-            status: Status::Fail,
-            duration_ms: out.duration_ms,
-            summary: format!("Step timed out after {STEP_TIMEOUT_MS} ms running `{program}`."),
-            details: Vec::new(),
-            test_counts: None,
-        },
-        Ok(out) if out.exit_code == Some(0) => StepResult {
-            name: name.to_string(),
-            layer: Layer::BuildD1,
-            status: Status::Pass,
-            duration_ms: out.duration_ms,
-            summary: ok_summary.to_string(),
-            details: Vec::new(),
-            test_counts: None,
-        },
-        Ok(out) => {
-            let mut lines: Vec<String> = out
-                .stderr
-                .lines()
-                .chain(out.stdout.lines())
-                .filter(|l| !l.trim().is_empty())
-                .map(ToString::to_string)
-                .collect();
-            if lines.len() > 20 {
-                lines.drain(0..lines.len() - 20);
-            }
-            StepResult {
-                name: name.to_string(),
-                layer: Layer::BuildD1,
-                status: Status::Fail,
-                duration_ms: out.duration_ms,
-                summary: fail_summary.to_string(),
-                details: lines,
-                test_counts: None,
-            }
-        }
-        Err(err) => StepResult {
-            name: name.to_string(),
-            layer: Layer::BuildD1,
-            status: Status::Fail,
-            duration_ms: 0,
-            summary: err,
-            details: Vec::new(),
-            test_counts: None,
-        },
-    }
 }
