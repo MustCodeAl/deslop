@@ -41,12 +41,21 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
             )
         });
         let h_machete = scope.spawn(|| {
-            probe_optional(
-                "cargo-machete",
-                "--version",
-                root,
-                "cargo install cargo-machete --locked",
-            )
+            if let Some(ver) = probe_tool("cargo-shear", "--version", root) {
+                DoctorCheck {
+                    name: "cargo-shear".to_string(),
+                    level: ProbeLevel::Healthy,
+                    observation: ver,
+                    action: String::new(),
+                }
+            } else {
+                probe_optional(
+                    "cargo-machete",
+                    "--version",
+                    root,
+                    "cargo install cargo-shear --locked (or cargo-machete)",
+                )
+            }
         });
         let h_deslop_please = scope.spawn(|| {
             let ok = run_command_bounded("deslop-please", &["--help"], root, 3_000)
@@ -102,6 +111,15 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
             "--version",
             root,
             "cargo install --locked kani-verifier && cargo kani setup",
+        ));
+    }
+
+    if crate::build_gate::repo_has_semver_target(root) {
+        checks.push(probe_optional(
+            "cargo-semver-checks",
+            "--version",
+            root,
+            "cargo install cargo-semver-checks --locked",
         ));
     }
 

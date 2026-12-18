@@ -12,15 +12,16 @@ use core_contract::types::{
     StepResult, VerificationReceipt,
 };
 use core_io::atomic_write;
-use core_ratchet::ratchet::{evaluate_ratchet, parse_baseline_json};
 use core_ratchet::waiver::{apply_waivers, load_project_waivers};
 use core_receipt::builder::{GitDirtyState, ReceiptInput, build_receipt, receipt_to_json};
 use core_scanner::rules::scan_core_filtered;
 use core_scanner::walker::{ScannedFile, discover_files, git_changed_files, git_head_and_dirty};
 
 use crate::pack::{
-    DoctorCheck, FailFastMode, GateContext, InitAction, InitExecutable, LanguagePack, ScanContext,
+    DoctorCheck, FailFastMode, GateContext, InitAction, InitExecutable, LanguagePack, ProbeLevel,
+    ScanContext,
 };
+use crate::step_exec::{evaluate_optional_baseline, repo_has_gha_workflows, run_gha_zizmor_step};
 
 /// Scope filter controlling whether all workspace files or only uncommitted changes are scanned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +160,12 @@ pub fn run_check(
         assumptions.unsafe_blocks += scan.assumptions.unsafe_blocks;
         assumptions.ffi_externs += scan.assumptions.ffi_externs;
         assumptions.inline_asm += scan.assumptions.inline_asm;
+        for (cap, count) in scan.assumptions.capabilities {
+            if count > 0 {
+                let entry = assumptions.capabilities.entry(cap).or_insert(0);
+                *entry = entry.saturating_add(count);
+            }
+        }
     }
 
     let (project_waivers, mut waiver_file_findings) = load_project_waivers(root);
@@ -296,6 +303,13 @@ pub fn run_gate(
             }
             steps.extend(pack_steps);
         }
+        if opts.phase == Phase::PrePr
+            && !(opts.fail_fast == FailFastMode::StopOnFailure && failed_already)
+            && !opts.skip_steps.iter().any(|s| s == "gha_zizmor")
+            && repo_has_gha_workflows(root)
+        {
+            steps.push(run_gha_zizmor_step(root));
+        }
     }
 
     let (git_head, dirty_flag) = git_head_and_dirty(root);
@@ -360,6 +374,22 @@ pub fn run_doctor(root: &Path, packs: &[&dyn LanguagePack]) -> Vec<DoctorCheck> 
             }
         }
     });
+    if repo_has_gha_workflows(root) {
+        all_checks.push(match core_io::probe_tool("zizmor", "--version", root) {
+            Some(ver) => DoctorCheck {
+                name: "zizmor".to_string(),
+                level: ProbeLevel::Healthy,
+                observation: ver,
+                action: String::new(),
+            },
+            None => DoctorCheck {
+                name: "zizmor".to_string(),
+                level: ProbeLevel::Degraded,
+                observation: "not installed".to_string(),
+                action: "Install `zizmor` (`brew install zizmor` or `cargo install zizmor --locked`) for PrePr workflow security audits.".to_string(),
+            },
+        });
+    }
     all_checks
 }
 
@@ -439,32 +469,4 @@ fn select_packs<'a>(
             pack.detect(root)
         })
         .collect()
-}
-
-fn evaluate_optional_baseline(
-    root: &Path,
-    findings: &[Finding],
-    existing_files: &BTreeSet<String>,
-) -> Result<Vec<String>, String> {
-    let baseline_path = root.join(".deslop/baseline.json");
-    if !baseline_path.is_file() {
-        return Ok(Vec::new());
-    }
-    let raw = fs::read_to_string(&baseline_path).map_err(|err| {
-        format!(
-            "Failed reading ratchet baseline '{}': {err}.",
-            baseline_path.display()
-        )
-    })?;
-    let baseline = parse_baseline_json(&raw)?;
-    let mut current: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    for f in findings {
-        *current
-            .entry(f.rule_id.clone())
-            .or_default()
-            .entry(f.file.clone())
-            .or_insert(0) += 1;
-    }
-    let report = evaluate_ratchet(&baseline, &current, existing_files, &BTreeSet::new());
-    Ok(report.regressions)
 }

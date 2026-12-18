@@ -1,9 +1,12 @@
 //! Shared bounded subprocess step execution and multi-root `--skip` matching for `deslop gate`.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
 use core_contract::types::{Layer, Status, StepResult};
-use core_io::{CommandOutput, run_command_bounded_env};
+use core_io::{CommandOutput, probe_tool, run_command_bounded_env};
+use core_ratchet::ratchet::{evaluate_ratchet, parse_baseline_json};
 
 /// Standard timeout applied to individual build/lint/test gate steps (3 minutes).
 pub const GATE_STEP_TIMEOUT_MS: u64 = 180_000;
@@ -125,4 +128,77 @@ pub fn collect_failure_tail(stdout: &str, stderr: &str) -> Vec<String> {
         lines.drain(0..lines.len() - 25);
     }
     lines
+}
+
+/// Returns `true` when `.github/workflows` contains at least one `.yml` or `.yaml` workflow file.
+#[must_use]
+pub fn repo_has_gha_workflows(root: &Path) -> bool {
+    let wf_dir = root.join(".github/workflows");
+    let Ok(entries) = std::fs::read_dir(&wf_dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.ends_with(".yml") || n.ends_with(".yaml"))
+    })
+}
+
+/// Runs `zizmor --offline .github/workflows` when installed, or emits a `Degraded` step with install hint.
+#[must_use]
+pub fn run_gha_zizmor_step(root: &Path) -> StepResult {
+    if probe_tool("zizmor", "--version", root).is_none() {
+        return StepResult {
+            name: "gha_zizmor".to_string(),
+            layer: Layer::BuildD1,
+            status: Status::Degraded,
+            duration_ms: 0,
+            summary: "GitHub Actions workflows found, but `zizmor` is missing.".to_string(),
+            details: vec![
+                "Install: brew install zizmor or cargo install zizmor --locked".to_string(),
+            ],
+            test_counts: None,
+        };
+    }
+    run_bounded_step(
+        "gha_zizmor",
+        "zizmor",
+        &["--offline", ".github/workflows"],
+        root,
+        "`zizmor --offline .github/workflows` passed cleanly",
+        "zizmor detected GitHub Actions workflow security findings.",
+    )
+}
+
+/// Evaluates `.deslop/baseline.json` regressions against `findings` when a baseline file exists.
+///
+/// # Errors
+/// Returns an error if reading or parsing `.deslop/baseline.json` fails.
+pub fn evaluate_optional_baseline(
+    root: &Path,
+    findings: &[core_contract::types::Finding],
+    existing_files: &BTreeSet<String>,
+) -> Result<Vec<String>, String> {
+    let baseline_path = root.join(".deslop/baseline.json");
+    if !baseline_path.is_file() {
+        return Ok(Vec::new());
+    }
+    let raw = fs::read_to_string(&baseline_path).map_err(|err| {
+        format!(
+            "Failed reading ratchet baseline '{}': {err}.",
+            baseline_path.display()
+        )
+    })?;
+    let baseline = parse_baseline_json(&raw)?;
+    let mut current: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    for f in findings {
+        *current
+            .entry(f.rule_id.clone())
+            .or_default()
+            .entry(f.file.clone())
+            .or_insert(0) += 1;
+    }
+    let report = evaluate_ratchet(&baseline, &current, existing_files, &BTreeSet::new());
+    Ok(report.regressions)
 }

@@ -21,26 +21,29 @@ pub fn scan_go_sources(files: &[ScannedFile]) -> PackScan {
         return go_files
             .par_iter()
             .map(|file| scan_single_go_file(file))
-            .reduce(PackScan::default, |mut acc, item| {
-                acc.findings.extend(item.findings);
-                acc.assumptions.allow_attributes = acc
-                    .assumptions
-                    .allow_attributes
-                    .saturating_add(item.assumptions.allow_attributes);
-                acc
-            });
+            .reduce(PackScan::default, merge_go_scans);
     }
 
     let mut out = PackScan::default();
     for file in go_files {
-        let item = scan_single_go_file(file);
-        out.findings.extend(item.findings);
-        out.assumptions.allow_attributes = out
-            .assumptions
-            .allow_attributes
-            .saturating_add(item.assumptions.allow_attributes);
+        out = merge_go_scans(out, scan_single_go_file(file));
     }
     out
+}
+
+fn merge_go_scans(mut acc: PackScan, item: PackScan) -> PackScan {
+    acc.findings.extend(item.findings);
+    acc.assumptions.allow_attributes = acc
+        .assumptions
+        .allow_attributes
+        .saturating_add(item.assumptions.allow_attributes);
+    for (cap, count) in item.assumptions.capabilities {
+        if count > 0 {
+            let entry = acc.assumptions.capabilities.entry(cap).or_insert(0);
+            *entry = entry.saturating_add(count);
+        }
+    }
+    acc
 }
 
 fn scan_single_go_file(file: &ScannedFile) -> PackScan {
@@ -52,8 +55,33 @@ fn scan_single_go_file(file: &ScannedFile) -> PackScan {
         .iter()
         .filter(|l| l.contains("//nolint") || l.contains("// nolint"))
         .count();
+    let mut capabilities = std::collections::BTreeMap::new();
+    if raw.contains("exec.Command")
+        || raw.contains("\"os/exec\"")
+        || raw.contains("\"net/http\"")
+        || raw.contains("net.Dial")
+        || raw.contains("http.Client")
+        || raw.contains("\"C\"")
+    {
+        for line in &raw_lines {
+            let t = line.trim();
+            if t.starts_with("//") {
+                continue;
+            }
+            if t.contains("\"os/exec\"") || t.contains("exec.Command") {
+                *capabilities.entry("exec".to_string()).or_insert(0) += 1;
+            }
+            if t.contains("\"net/http\"") || t.contains("net.Dial") || t.contains("http.Client") {
+                *capabilities.entry("network".to_string()).or_insert(0) += 1;
+            }
+            if t == "import \"C\"" || t.contains("import \"C\"") {
+                *capabilities.entry("ffi_cgo".to_string()).or_insert(0) += 1;
+            }
+        }
+    }
     let assumptions = CodeAssumptions {
         allow_attributes: nolints,
+        capabilities,
         ..CodeAssumptions::default()
     };
     PackScan {
@@ -81,6 +109,11 @@ pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
     let mut pipe_line: Option<(usize, String)> = None;
     let mut ticker_line: Option<(usize, String)> = None;
     let has_max_bytes_reader = full_code.contains("http.MaxBytesReader(");
+    let ui_reactive = full_code.contains("NewSignal")
+        || full_code.contains("Signal[")
+        || full_code.contains("PostUI");
+    let mut in_goroutine = false;
+    let mut goroutine_depth = 0isize;
 
     for (idx, line) in stripped.iter().enumerate() {
         let line_no = idx + 1;
@@ -224,6 +257,31 @@ pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
                 line_no,
                 raw_line,
             ));
+        }
+
+        if ui_reactive {
+            if trimmed.starts_with("go func(") {
+                in_goroutine = true;
+                goroutine_depth = 0;
+            }
+            if in_goroutine {
+                goroutine_depth += isize::try_from(code.bytes().filter(|&b| b == b'{').count())
+                    .unwrap_or(0)
+                    - isize::try_from(code.bytes().filter(|&b| b == b'}').count()).unwrap_or(0);
+                if (code.contains(".Set(") || code.contains(".Update("))
+                    && !code.contains("PostUI(")
+                {
+                    findings.push(build_go_finding(
+                        "GO_BG_UI_MUTATION",
+                        &file.rel_path,
+                        line_no,
+                        raw_line,
+                    ));
+                }
+                if goroutine_depth <= 0 && code.contains('}') {
+                    in_goroutine = false;
+                }
+            }
         }
 
         if is_silent_recover(code) {

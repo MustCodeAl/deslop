@@ -116,6 +116,7 @@ fn diff_ignores_metric_improvements_and_already_tainted_base() {
             unsafe_blocks: 2,
             ffi_externs: 2,
             inline_asm: 2,
+            capabilities: BTreeMap::new(),
             project_waivers: Vec::new(),
         },
         audit: AuditSummary {
@@ -156,4 +157,48 @@ fn diff_ignores_metric_improvements_and_already_tainted_base() {
     assert_eq!(diff.unsafe_blocks_delta, -2);
     assert_eq!(diff.errors_delta, -2);
     assert_eq!(diff.warnings_delta, -2);
+}
+
+#[test]
+fn diff_catches_newly_introduced_capability_surfaces_and_ignores_existing_ones() {
+    let mk_caps = |caps: &[(&str, usize)]| {
+        let mut map = BTreeMap::new();
+        for (k, v) in caps {
+            map.insert((*k).to_string(), *v);
+        }
+        build_receipt(ReceiptInput {
+            generated_at: "2026-12-10T10:00:00Z".to_string(),
+            git_head: Some("aaa".to_string()),
+            git_dirty: GitDirtyState::Clean,
+            toolchain_versions: BTreeMap::new(),
+            lockfile_hashes: BTreeMap::new(),
+            steps: Vec::new(),
+            skipped_steps: Vec::new(),
+            assumptions: CodeAssumptions {
+                capabilities: map,
+                ..CodeAssumptions::default()
+            },
+            audit: AuditSummary::default(),
+        })
+    };
+
+    let base = mk_caps(&[("exec", 2)]);
+    let same_plus_more_exec = mk_caps(&[("exec", 5), ("network", 0)]);
+    let no_creep = diff_receipts(&base, &same_plus_more_exec);
+    assert!(
+        !no_creep.regressed,
+        "unexpected creep: {:?}",
+        no_creep.regression_reasons
+    );
+    assert!(no_creep.added_capabilities.is_empty());
+
+    let added_net = mk_caps(&[("exec", 2), ("network", 1)]);
+    let creep = diff_receipts(&base, &added_net);
+    assert!(creep.regressed);
+    assert_eq!(creep.added_capabilities, vec!["network".to_string()]);
+    let json_val: serde_json::Value = serde_json::from_str(&diff_to_json(&creep)).unwrap();
+    assert_eq!(
+        json_val["added_capabilities"],
+        serde_json::json!(["network"])
+    );
 }

@@ -5,6 +5,7 @@ use std::path::Path;
 use core_contract::types::{
     DefaultFeaturesMode, Lang, RepoConfig, RustFeatureSelection, TestCounts,
 };
+use core_io::run_command_bounded;
 use core_scanner::walker::{discover_files, read_file_text};
 
 /// Returns `true` if any discovered Rust file contains a `#[kani::proof]` harness attribute.
@@ -17,6 +18,22 @@ pub fn repo_has_kani_proofs(root: &Path) -> bool {
             && read_file_text(f)
                 .is_some_and(|src| src.contains("#[kani::proof]") || src.contains("kani::proof)"))
     })
+}
+
+/// Returns `true` if `root` is a publishable library crate (`src/lib.rs` without `publish = false`) with `v*` git tags.
+#[must_use]
+pub fn repo_has_semver_target(root: &Path) -> bool {
+    if !root.join("src/lib.rs").is_file() {
+        return false;
+    }
+    let Ok(toml_raw) = std::fs::read_to_string(root.join("Cargo.toml")) else {
+        return false;
+    };
+    if toml_raw.contains("publish = false") {
+        return false;
+    }
+    run_command_bounded("git", &["tag", "--list", "v*"], root, 2_000)
+        .is_ok_and(|out| out.exit_code == Some(0) && !out.stdout.trim().is_empty())
 }
 
 pub(super) fn feature_args(cfg: &RepoConfig) -> Vec<String> {

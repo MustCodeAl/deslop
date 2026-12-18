@@ -225,6 +225,32 @@ pub(crate) const PLANTED_FIXTURES: &[PlantedFixture] = &[
             ),
         ],
     },
+    PlantedFixture {
+        id: "core-gha-template-injection",
+        lang: Lang::Agnostic,
+        expected_rule: "CORE_GHA_TEMPLATE_INJECTION",
+        bad_files: &[(
+            ".github/workflows/ci.yml",
+            "on: pull_request\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.pull_request.title }}\"\n",
+        )],
+        good_files: &[(
+            ".github/workflows/ci.yml",
+            "on: pull_request\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          PR_TITLE: ${{ github.event.pull_request.title }}\n        run: printf '%s\\n' \"$PR_TITLE\"\n",
+        )],
+    },
+    PlantedFixture {
+        id: "core-gha-unsafe-trigger-or-perms",
+        lang: Lang::Agnostic,
+        expected_rule: "CORE_GHA_UNSAFE_TRIGGER_OR_PERMS",
+        bad_files: &[(
+            ".github/workflows/ci.yml",
+            "on: pull_request\npermissions: write-all\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n",
+        )],
+        good_files: &[(
+            ".github/workflows/ci.yml",
+            "on: pull_request\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n",
+        )],
+    },
 ];
 
 pub(crate) fn run_receipt_regression_probe() -> SelftestRow {
@@ -266,6 +292,23 @@ pub(crate) fn run_test_shrink_probe() -> SelftestRow {
         &clean_diff,
         "Shrunk passing test count and added #[ignore] rejected; stable counts passed.",
         "diff_receipts failed to block deleted/ignored tests.",
+    )
+}
+
+pub(crate) fn run_capability_creep_probe() -> SelftestRow {
+    let base = sample_receipt(ReceiptTaintState::Clean, 0, TestCounts::default());
+    let mut head = sample_receipt(ReceiptTaintState::Clean, 0, TestCounts::default());
+    head.assumptions
+        .capabilities
+        .insert("network".to_string(), 1);
+    let regressed_diff = diff_receipts(&base, &head);
+    let clean_diff = diff_receipts(&base, &base);
+    probe_diff_pair(
+        "receipt-capability-creep-regression",
+        &regressed_diff,
+        &clean_diff,
+        "Newly introduced runtime capability surface ('network') rejected; identical baseline passed.",
+        "diff_receipts failed to block newly introduced runtime capabilities.",
     )
 }
 

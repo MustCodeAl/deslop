@@ -27,9 +27,9 @@ fn parse_go_tree(raw: &str) -> Option<Tree> {
 
 use self::helpers::{
     assigned_to_struct_field, composite_literal_has_field, detect_main_package,
-    is_errorf_unwrapped_err, is_unbounded_http_body_arg, node_text, params_look_like_http_handler,
-    return_mentions_ident, returned_directly, short_decl_var_name, stop_receiver_ident,
-    subtree_has_sql_concat,
+    is_errorf_unwrapped_err, is_post_ui_call, is_reactive_ui_source, is_signal_mutation_call,
+    is_unbounded_http_body_arg, node_text, params_look_like_http_handler, return_mentions_ident,
+    returned_directly, short_decl_var_name, stop_receiver_ident, subtree_has_sql_concat,
 };
 use crate::rules_catalog::build_go_finding;
 
@@ -56,6 +56,9 @@ pub(crate) fn scan_go_ast(
         } else {
             PackageKind::Library
         },
+        ui_reactive: is_reactive_ui_source(raw),
+        goroutine_depth: 0,
+        post_ui_depth: 0,
         fn_stack: vec![FnScopeState::default()],
         emitted: BTreeSet::new(),
         findings: Vec::new(),
@@ -119,6 +122,9 @@ struct GoAstVisitor<'src> {
     bytes: &'src [u8],
     raw_lines: &'src [&'src str],
     pkg_kind: PackageKind,
+    ui_reactive: bool,
+    goroutine_depth: usize,
+    post_ui_depth: usize,
     fn_stack: Vec<FnScopeState>,
     emitted: BTreeSet<(&'static str, usize)>,
     findings: Vec<Finding>,
@@ -210,6 +216,12 @@ impl GoAstVisitor<'_> {
                 }
                 return;
             }
+            "go_statement" => {
+                self.goroutine_depth += 1;
+                self.visit_children(node);
+                self.goroutine_depth = self.goroutine_depth.saturating_sub(1);
+                return;
+            }
             "defer_statement" => {
                 if self.fn_stack.last().is_some_and(|f| f.for_loop_depth > 0) {
                     self.emit("GO_DEFER_IN_LOOP", node);
@@ -224,7 +236,9 @@ impl GoAstVisitor<'_> {
                 }
             }
             "call_expression" => {
-                self.check_call(node);
+                if self.check_call(node) {
+                    return;
+                }
             }
             "composite_literal" => {
                 self.check_composite_literal(node);
@@ -285,9 +299,9 @@ impl GoAstVisitor<'_> {
         }
     }
 
-    fn check_call(&mut self, node: Node<'_>) {
+    fn check_call(&mut self, node: Node<'_>) -> bool {
         let Some(func) = node.child_by_field_name("function") else {
-            return;
+            return false;
         };
         let func_text = node_text(func, self.bytes);
         let in_http_handler = self
@@ -375,8 +389,24 @@ impl GoAstVisitor<'_> {
             self.emit("GO_SQL_STRING_CONCAT", node);
         }
 
+        if self.ui_reactive
+            && self.goroutine_depth > 0
+            && self.post_ui_depth == 0
+            && is_signal_mutation_call(field_name, node.child_by_field_name("arguments"))
+        {
+            self.emit("GO_BG_UI_MUTATION", node);
+        }
+
         self.track_pipe_call(func_text, field_name, call_line);
         self.track_ticker_call(node, func, func_text, field_name, call_line);
+
+        if is_post_ui_call(func_text, field_name) {
+            self.post_ui_depth += 1;
+            self.visit_children(node);
+            self.post_ui_depth = self.post_ui_depth.saturating_sub(1);
+            return true;
+        }
+        false
     }
 
     fn track_pipe_call(&mut self, func_text: &str, field_name: Option<&str>, call_line: usize) {

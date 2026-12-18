@@ -147,6 +147,9 @@ pub struct CodeAssumptions {
     pub ffi_externs: usize,
     /// Inline assembly invocations in production code.
     pub inline_asm: usize,
+    /// Static production capability surface counts (`exec`, `network`, `ffi_cgo`, `dynamic_eval`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub capabilities: BTreeMap<String, usize>,
     /// Human-readable descriptions of active project waivers.
     pub project_waivers: Vec<String>,
 }
@@ -249,6 +252,8 @@ pub struct RepoConfig {
     pub wire_client_dirs: Vec<String>,
     /// Mutually exclusive Cargo feature selection passed to `cargo clippy` / `test` / `doc`.
     pub rust_feature_selection: RustFeatureSelection,
+    /// Optional strictly lower-triangular TypeScript directory layer order (e.g. `["domain", "app", "ui"]`).
+    pub ts_layer_order: Vec<String>,
     /// Optional project-specific declarative rules from `[[custom_rules]]`.
     pub custom_rules: Vec<CustomRule>,
 }
@@ -277,6 +282,7 @@ impl Default for RepoConfig {
             wire_dto_types: Vec::new(),
             wire_client_dirs: Vec::new(),
             rust_feature_selection: RustFeatureSelection::Default,
+            ts_layer_order: Vec::new(),
             custom_rules: Vec::new(),
         }
     }

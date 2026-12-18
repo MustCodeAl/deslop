@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 use crate::pack::LanguagePack;
 use crate::runner::{CheckOptions, run_check};
 use crate::selftest_fixtures::{
-    PLANTED_FIXTURES, PlantedFixture, run_receipt_regression_probe, run_test_shrink_probe,
+    PLANTED_FIXTURES, PlantedFixture, run_capability_creep_probe, run_receipt_regression_probe,
+    run_test_shrink_probe,
 };
 pub use crate::selftest_fixtures::{SelftestOutcome, SelftestRow};
 
@@ -122,6 +123,7 @@ pub fn run_selftest(packs: &[&dyn LanguagePack], keep: SelftestKeepMode) -> Self
     }
     rows.push(run_receipt_regression_probe());
     rows.push(run_test_shrink_probe());
+    rows.push(run_capability_creep_probe());
 
     let total = rows.len();
     let caught = rows
@@ -313,7 +315,7 @@ mod tests {
     fn selftest_catches_core_and_receipt_defects() {
         let rep = run_selftest(&[], SelftestKeepMode::Cleanup);
         assert!(rep.passed, "expected selftest pass, got: {:?}", rep.rows);
-        assert_eq!(rep.total, 10);
+        assert_eq!(rep.total, 13);
         assert!(rep.scratch_dir.is_none());
     }
 

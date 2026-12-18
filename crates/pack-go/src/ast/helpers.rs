@@ -191,3 +191,18 @@ pub(super) fn subtree_has_sql_concat(node: Node<'_>, bytes: &[u8]) -> bool {
     }
     false
 }
+
+pub(super) fn is_reactive_ui_source(raw: &str) -> bool {
+    raw.contains("NewSignal")
+        || raw.contains("Signal[")
+        || raw.contains("PostUI")
+        || raw.contains("/ui\"")
+}
+
+pub(super) fn is_post_ui_call(func_text: &str, field_name: Option<&str>) -> bool {
+    func_text == "PostUI" || field_name == Some("PostUI")
+}
+
+pub(super) fn is_signal_mutation_call(field_name: Option<&str>, args: Option<Node<'_>>) -> bool {
+    matches!(field_name, Some("Set" | "Update")) && args.is_some_and(|a| a.named_child_count() == 1)
+}

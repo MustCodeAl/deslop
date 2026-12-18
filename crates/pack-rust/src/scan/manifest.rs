@@ -56,8 +56,11 @@ fn scan_single_manifest(
             idx += 1;
             continue;
         }
-        if no_comment.starts_with('[') && no_comment.ends_with(']') {
-            section = no_comment[1..no_comment.len() - 1].trim().to_string();
+        if let Some(inner) = no_comment
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            section = inner.trim().to_string();
             if is_dependency_section(&section)
                 && let Some(sub_crate) = section_subtable_crate(&section)
                 && (sub_crate == "openssl" || sub_crate == "openssl-sys")

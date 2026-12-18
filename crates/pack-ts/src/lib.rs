@@ -1,5 +1,6 @@
-//! TypeScript verification pack: 9 fast D0 static rules, D1 tooling gate, doctor, and init.
+//! TypeScript verification pack: 11 fast D0 static rules, D1 tooling gate, doctor, and init.
 
+pub mod arch_boundary;
 pub(crate) mod ast;
 pub mod build_gate;
 pub mod doctor_init;
@@ -41,7 +42,13 @@ impl LanguagePack for TypeScriptPack {
     }
 
     fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {
-        scan_source::scan_ts_sources(ctx.files)
+        let mut scan = scan_source::scan_ts_sources(ctx.files);
+        scan.findings
+            .extend(arch_boundary::check_ts_arch_boundaries(
+                ctx.files,
+                &ctx.config.ts_layer_order,
+            ));
+        scan
     }
 
     fn collect_provenance(

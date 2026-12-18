@@ -43,6 +43,8 @@ pub struct ReceiptDiff {
     pub tests_passed_delta: i64,
     /// Change in ignored/skipped tests (`head - base`).
     pub tests_ignored_delta: i64,
+    /// Newly introduced runtime capability categories absent in the base receipt (`exec`, `network`, `ffi_cgo`, `dynamic_eval`).
+    pub added_capabilities: Vec<String>,
     /// Self-explanatory list of every detected regression.
     pub regression_reasons: Vec<String>,
 }
@@ -66,8 +68,15 @@ struct MetricDeltas {
 #[must_use]
 pub fn diff_receipts(base: &VerificationReceipt, head: &VerificationReceipt) -> ReceiptDiff {
     let deltas = compute_deltas(base, head);
+    let added_capabilities = detect_added_capabilities(base, head);
     let mut regression_reasons = collect_step_and_safety_regressions(base, head, &deltas);
     collect_test_and_audit_regressions(base, head, &deltas, &mut regression_reasons);
+    if !added_capabilities.is_empty() {
+        regression_reasons.push(format!(
+            "Head introduced new runtime capability surface(s) not present in base: {}. Audit supply-chain/privilege impact or refresh the approved baseline receipt after review.",
+            added_capabilities.join(", ")
+        ));
+    }
 
     ReceiptDiff {
         regressed: !regression_reasons.is_empty(),
@@ -87,8 +96,30 @@ pub fn diff_receipts(base: &VerificationReceipt, head: &VerificationReceipt) -> 
         warnings_delta: deltas.warnings_delta,
         tests_passed_delta: deltas.tests_passed_delta,
         tests_ignored_delta: deltas.tests_ignored_delta,
+        added_capabilities,
         regression_reasons,
     }
+}
+
+fn detect_added_capabilities(
+    base: &VerificationReceipt,
+    head: &VerificationReceipt,
+) -> Vec<String> {
+    head.assumptions
+        .capabilities
+        .iter()
+        .filter(|(cap, head_count)| {
+            **head_count > 0
+                && base
+                    .assumptions
+                    .capabilities
+                    .get(*cap)
+                    .copied()
+                    .unwrap_or(0)
+                    == 0
+        })
+        .map(|(cap, _)| cap.clone())
+        .collect()
 }
 
 fn compute_deltas(base: &VerificationReceipt, head: &VerificationReceipt) -> MetricDeltas {
@@ -240,6 +271,7 @@ pub fn diff_to_json(diff: &ReceiptDiff) -> String {
         "warnings_delta": diff.warnings_delta,
         "tests_passed_delta": diff.tests_passed_delta,
         "tests_ignored_delta": diff.tests_ignored_delta,
+        "added_capabilities": diff.added_capabilities,
         "regression_reasons": diff.regression_reasons,
     });
     format!("{obj:#}\n")

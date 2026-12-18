@@ -2,7 +2,7 @@
 
 use core_contract::types::RuleProbe;
 
-/// Able-to-fail probes covering all 9 TypeScript D0 rules.
+/// Able-to-fail probes covering all 11 TypeScript D0 rules.
 pub const TS_PROBES: &[RuleProbe] = &[
     RuleProbe {
         rule_id: "TS_EXPLICIT_ANY",
@@ -96,5 +96,41 @@ pub const TS_PROBES: &[RuleProbe] = &[
             "src/api.ts",
             "export function trigger() {\n  void syncState()\n    .then(onDone)\n    .catch(reportError);\n}\n",
         )],
+    },
+    RuleProbe {
+        rule_id: "TS_TYPE_LAUNDERING",
+        bad_files: &[(
+            "src/cast.ts",
+            "export function decode(raw: string): number { return raw as unknown as number; }\n",
+        )],
+        good_files: &[(
+            "src/cast.ts",
+            "// SAFETY: Wire frame version prefix was validated by magic header parser\nexport function decode(raw: string): number { return raw as unknown as number; }\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "TS_ARCH_BOUNDARY",
+        bad_files: &[
+            ("deslop.toml", "ts_layer_order = [\"domain\", \"ui\"]\n"),
+            (
+                "src/domain/model.ts",
+                "import { Widget } from '../ui/widget';\nexport type Item = Widget;\n",
+            ),
+            (
+                "src/ui/widget.ts",
+                "export interface Widget { id: string }\n",
+            ),
+        ],
+        good_files: &[
+            ("deslop.toml", "ts_layer_order = [\"domain\", \"ui\"]\n"),
+            (
+                "src/domain/model.ts",
+                "export interface Item { id: string }\n",
+            ),
+            (
+                "src/ui/widget.ts",
+                "import type { Item } from '../domain/model';\nexport type Widget = Item;\n",
+            ),
+        ],
     },
 ];

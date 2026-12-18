@@ -151,6 +151,15 @@ pub const GO_RULES: &[RuleSpec] = &[
         why: "Unchecked cross-layer imports erode clean boundaries and create circular or infrastructure-leaking package graphs.",
         fix: "Move shared interfaces/models into an allowed component or declare the approved dependency explicitly in `.go-arch-lint.yml`.",
     },
+    RuleSpec {
+        id: "GO_BG_UI_MUTATION",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Background goroutine mutates a reactive UI signal directly (`.Set(...)` / `.Update(...)`) outside `PostUI(...)`.",
+        why: "Mutating UI signals from worker goroutines causes off-thread data races and torn widget redraws.",
+        fix: "Marshal the state update onto the UI thread with `ui.PostUI(func() { signal.Set(value) })`.",
+    },
 ];
 
 /// Builds a typed Go finding using metadata from `GO_RULES`.
@@ -196,7 +205,7 @@ mod tests {
 
     #[test]
     fn all_go_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(GO_RULES.len(), 16);
+        assert_eq!(GO_RULES.len(), 17);
         let mut seen = BTreeSet::new();
         for rule in GO_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

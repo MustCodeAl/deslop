@@ -195,4 +195,15 @@ pub const GO_PROBES: &[RuleProbe] = &[
             ),
         ],
     },
+    RuleProbe {
+        rule_id: "GO_BG_UI_MUTATION",
+        bad_files: &[(
+            "ui/view.go",
+            "package view\nimport \"example.com/app/ui\"\nfunc Load(status *ui.Signal[string]) {\n  go func() {\n    status.Set(\"ready\")\n  }()\n}\n",
+        )],
+        good_files: &[(
+            "ui/view.go",
+            "package view\nimport \"example.com/app/ui\"\nfunc Load(status *ui.Signal[string]) {\n  go func() {\n    ui.PostUI(func() {\n      status.Set(\"ready\")\n    })\n  }()\n}\n",
+        )],
+    },
 ];

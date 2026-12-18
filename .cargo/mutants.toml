@@ -10,5 +10,6 @@ examine_globs = [
   "crates/core-scanner/src/dag.rs",
   "crates/core-scanner/src/walker.rs",
   "crates/pack-rust/src/ast/*.rs",
+  "crates/pack-rust/src/ast/*/*.rs",
 ]
 timeout_multiplier = 3.0

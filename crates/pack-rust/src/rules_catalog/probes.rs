@@ -357,4 +357,15 @@ pub const RUST_PROBES: &[RuleProbe] = &[
             "#[test]\n#[ignore = \"Requires live Postgres socket running on localhost:5432\"]\nfn live_db() {}",
         )],
     },
+    RuleProbe {
+        rule_id: "RUST_UTF8_BYTE_SLICE",
+        bad_files: &[(
+            "src/main.rs",
+            "pub fn preview(s: &str) -> &str { &s[..8] }\n",
+        )],
+        good_files: &[(
+            "src/main.rs",
+            "pub fn preview(s: &str) -> String { s.chars().take(8).collect() }\n",
+        )],
+    },
 ];

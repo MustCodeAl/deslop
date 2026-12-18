@@ -3,12 +3,13 @@
 use std::collections::BTreeSet;
 
 use core_contract::types::Finding;
+use core_ratchet::reason::validate_reason;
 use core_scanner::walker::ScannedFile;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrowFunctionExpression, CallExpression, CatchClause, Expression, ForOfStatement,
-    Function, FunctionBody, LogicalExpression, LogicalOperator, MemberExpression, TSType,
-    UnaryExpression, UnaryOperator,
+    Function, FunctionBody, LogicalExpression, LogicalOperator, MemberExpression, TSAsExpression,
+    TSType, TSTypeAssertion, UnaryExpression, UnaryOperator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -161,6 +162,70 @@ impl<'a> Visit<'a> for TsAstVisitor<'_> {
         }
         walk::walk_logical_expression(self, it);
     }
+
+    fn visit_ts_as_expression(&mut self, it: &TSAsExpression<'a>) {
+        self.check_type_launder(it.span.start, &it.expression, &it.type_annotation);
+        walk::walk_ts_as_expression(self, it);
+    }
+
+    fn visit_ts_type_assertion(&mut self, it: &TSTypeAssertion<'a>) {
+        self.check_type_launder(it.span.start, &it.expression, &it.type_annotation);
+        walk::walk_ts_type_assertion(self, it);
+    }
+}
+
+impl TsAstVisitor<'_> {
+    fn check_type_launder(
+        &mut self,
+        span_start: u32,
+        inner_expr: &Expression<'_>,
+        outer_ty: &TSType<'_>,
+    ) {
+        if is_top_type_keyword(outer_ty) {
+            return;
+        }
+        let inner_is_top = match strip_parens(inner_expr) {
+            Expression::TSAsExpression(inner_as) => is_top_type_keyword(&inner_as.type_annotation),
+            Expression::TSTypeAssertion(inner_cast) => {
+                is_top_type_keyword(&inner_cast.type_annotation)
+            }
+            _ => false,
+        };
+        if inner_is_top {
+            let line_no = self.lines.line_of(span_start);
+            if !has_ts_safety_comment(self.raw_lines, line_no) {
+                self.emit("TS_TYPE_LAUNDERING", span_start);
+            }
+        }
+    }
+}
+
+fn is_top_type_keyword(ty: &TSType<'_>) -> bool {
+    matches!(ty, TSType::TSUnknownKeyword(_) | TSType::TSAnyKeyword(_))
+}
+
+pub(crate) fn has_ts_safety_comment(raw_lines: &[&str], line_no: usize) -> bool {
+    let cur = raw_lines
+        .get(line_no.saturating_sub(1))
+        .copied()
+        .unwrap_or("");
+    let prev = if line_no >= 2 {
+        raw_lines.get(line_no - 2).copied().unwrap_or("")
+    } else {
+        ""
+    };
+    line_has_valid_safety_reason(cur) || line_has_valid_safety_reason(prev)
+}
+
+fn line_has_valid_safety_reason(line: &str) -> bool {
+    let Some(pos) = line.find("//") else {
+        return false;
+    };
+    let comment = line[pos + 2..].trim_start();
+    let Some(after) = comment.strip_prefix("SAFETY:") else {
+        return false;
+    };
+    validate_reason(after.trim()).is_ok()
 }
 
 struct AwaitScanner {

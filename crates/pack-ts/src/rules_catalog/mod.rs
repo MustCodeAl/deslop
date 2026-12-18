@@ -1,11 +1,11 @@
-//! Canonical catalog of all 9 TypeScript static D0 rules with self-explanatory descriptions.
+//! Canonical catalog of all 11 TypeScript static D0 rules with self-explanatory descriptions.
 
 mod probes;
 pub use probes::TS_PROBES;
 
 use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 
-/// All 9 TypeScript D0 static rules.
+/// All 11 TypeScript D0 static rules.
 pub const TS_RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "TS_EXPLICIT_ANY",
@@ -88,6 +88,24 @@ pub const TS_RULES: &[RuleSpec] = &[
         why: "Dropped promises cause unhandled rejections and silently abandon failed background work.",
         fix: "`await` the call or attach `.catch((err) => ...)` to record or handle failures explicitly.",
     },
+    RuleSpec {
+        id: "TS_TYPE_LAUNDERING",
+        lang: Lang::TypeScript,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Uses double-cast type laundering (`as unknown as T` or `as any as T`) without a `// SAFETY:` justification.",
+        why: "Double-casting coerces incompatible types cleanly past TypeScript while crashing at runtime on missing fields.",
+        fix: "Validate with a type guard or schema decoder instead of casting, or add `// SAFETY: <reason >= 12 chars>` proving the invariant.",
+    },
+    RuleSpec {
+        id: "TS_ARCH_BOUNDARY",
+        lang: Lang::TypeScript,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "TypeScript module imports a higher layer defined in `ts_layer_order` of `deslop.toml`.",
+        why: "Upward imports across application layers introduce cycles and tangle core domain code with UI/framework shells.",
+        fix: "Invert the dependency with callbacks/interfaces in the lower layer, or move shared types into a lower layer listed earlier in `ts_layer_order`.",
+    },
 ];
 
 /// Builds a typed TypeScript finding using metadata from `TS_RULES`.
@@ -133,7 +151,7 @@ mod tests {
 
     #[test]
     fn all_ts_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(TS_RULES.len(), 9);
+        assert_eq!(TS_RULES.len(), 11);
         let mut seen = BTreeSet::new();
         for rule in TS_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

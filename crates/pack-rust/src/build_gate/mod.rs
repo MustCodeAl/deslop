@@ -1,7 +1,7 @@
 //! Post-build D1 Rust verification steps (`fmt`, `clippy`, `test`, `doc`, `deny`, `machete`, `deslop-please`) and target-triggered `rust_kani`.
 
 mod helpers;
-pub use helpers::repo_has_kani_proofs;
+pub use helpers::{repo_has_kani_proofs, repo_has_semver_target};
 
 use std::path::{Path, PathBuf};
 
@@ -77,9 +77,40 @@ pub fn run_rust_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
                 return steps;
             }
         }
+
+        let semver_name = qualify_step_name("rust_semver_checks", sub);
+        if ctx.phase == Phase::PrePr
+            && !should_skip_step(ctx.skip_steps, "rust_semver_checks", &semver_name)
+            && repo_has_semver_target(target_root)
+        {
+            let mut res = run_semver_checks_step(target_root);
+            res.name = semver_name;
+            let failed = res.status == Status::Fail;
+            steps.push(res);
+            if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
+                return steps;
+            }
+        }
     }
 
     steps
+}
+
+fn run_semver_checks_step(root: &Path) -> StepResult {
+    if probe_tool("cargo-semver-checks", "--version", root).is_none() {
+        return missing_tool_step(
+            "rust_semver_checks",
+            "cargo install cargo-semver-checks --locked",
+        );
+    }
+    run_bounded_step(
+        "rust_semver_checks",
+        "cargo",
+        &["semver-checks", "check-release"],
+        root,
+        "Public library API passed semver compatibility checks",
+        "cargo-semver-checks detected a semver-breaking public API change.",
+    )
 }
 
 fn run_kani_step(root: &Path) -> StepResult {
@@ -239,8 +270,24 @@ fn run_deny_step(root: &Path, _cfg: &RepoConfig) -> StepResult {
 }
 
 fn run_machete_step(root: &Path, _cfg: &RepoConfig) -> StepResult {
+    if probe_tool("cargo-shear", "--version", root).is_some()
+        || run_command_bounded("cargo", &["shear", "--version"], root, 2_000)
+            .is_ok_and(|o| o.exit_code == Some(0))
+    {
+        return run_bounded_step(
+            "rust_machete",
+            "cargo",
+            &["shear"],
+            root,
+            "No unused Cargo dependencies found (cargo-shear)",
+            "Unused dependencies found by cargo-shear — remove them to speed up builds.",
+        );
+    }
     if probe_tool("cargo-machete", "--version", root).is_none() {
-        return missing_tool_step("rust_machete", "cargo install cargo-machete --locked");
+        return missing_tool_step(
+            "rust_machete",
+            "cargo install cargo-shear --locked (or cargo-machete)",
+        );
     }
     run_bounded_step(
         "rust_machete",

@@ -94,6 +94,24 @@ pub const CORE_RULES: &[RuleSpec] = &[
         why: "Dead waiver entries clutter verification receipts and risk masking future bugs at the same file path.",
         fix: "Remove unused entries from `.deslop/waivers.json`.",
     },
+    RuleSpec {
+        id: "CORE_GHA_TEMPLATE_INJECTION",
+        lang: Lang::Agnostic,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "GitHub Actions `run:` script directly interpolates untrusted `${{ github.event.* }}` input.",
+        why: "Untrusted PR/issue titles, bodies, branch names, and comments execute arbitrary shell commands in CI runners.",
+        fix: "Bind `${{ ... }}` to a step `env:` variable and reference it via quoted `\"$VAR\"` inside `run:`.",
+    },
+    RuleSpec {
+        id: "CORE_GHA_UNSAFE_TRIGGER_OR_PERMS",
+        lang: Lang::Agnostic,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "GitHub Actions workflow uses `permissions: write-all` or checks out untrusted PR head under `pull_request_target`.",
+        why: "Excessive `GITHUB_TOKEN` permissions or running untrusted fork code in `pull_request_target` leaks repository write tokens and secrets.",
+        fix: "Declare minimal `permissions` (`contents: read`) and avoid checking out `github.event.pull_request.head.*` under `pull_request_target`.",
+    },
 ];
 
 /// Output of scanning a workspace with language-agnostic rules.
@@ -258,6 +276,9 @@ fn scan_single_core_file(
         .collect();
 
     let line_count = scan_file_lines(file, content, disabled, &active_custom, &mut out);
+    if crate::gha::is_gha_workflow_path(&file.rel_path) {
+        crate::gha::scan_gha_workflow(file, content, disabled, &mut out.findings);
+    }
 
     let max_lines = config.max_lines_for(file.lang);
     if !disabled.contains("CORE_LARGE_FILE")

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use core_contract::types::{Layer, Status, StepResult};
+use core_contract::types::{Layer, Phase, Status, StepResult};
 use core_io::{probe_tool, run_command_bounded};
 use core_runner::pack::{FailFastMode, GateContext, missing_tool_step};
 use core_runner::step_exec::{
@@ -79,6 +79,25 @@ pub fn run_go_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
             steps.push(res);
             if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
                 return steps;
+            }
+        }
+
+        if ctx.phase == Phase::PrePr {
+            for (name, func) in [
+                ("go_nilaway", run_nilaway_step as GoStepFn),
+                ("go_capslock", run_capslock_step as GoStepFn),
+            ] {
+                let qualified = qualify_step_name(name, sub);
+                if should_skip_step(ctx.skip_steps, name, &qualified) {
+                    continue;
+                }
+                let mut res = func(mod_root);
+                res.name = qualified;
+                let failed = res.status == Status::Fail;
+                steps.push(res);
+                if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
+                    return steps;
+                }
             }
         }
     }
@@ -266,5 +285,41 @@ fn run_govulncheck_step(root: &Path) -> StepResult {
         root,
         "`govulncheck ./...` found no reachable Go vulnerabilities",
         "`govulncheck ./...` detected reachable vulnerable dependencies.",
+    )
+}
+
+fn run_nilaway_step(root: &Path) -> StepResult {
+    if probe_tool("nilaway", "-help", root).is_none() {
+        return missing_tool_step(
+            "go_nilaway",
+            "go install go.uber.org/nilaway/cmd/nilaway@latest",
+        );
+    }
+    let mut res = run_bounded_step(
+        "go_nilaway",
+        "nilaway",
+        &["./..."],
+        root,
+        "`nilaway ./...` proved zero nil-pointer dereference paths",
+        "`nilaway ./...` detected potential nil-pointer panic paths.",
+    );
+    res.layer = Layer::RuntimeD2;
+    res
+}
+
+fn run_capslock_step(root: &Path) -> StepResult {
+    if probe_tool("capslock", "-h", root).is_none() {
+        return missing_tool_step(
+            "go_capslock",
+            "go install github.com/google/capslock/cmd/capslock@latest",
+        );
+    }
+    run_bounded_step(
+        "go_capslock",
+        "capslock",
+        &["-packages=./..."],
+        root,
+        "`capslock -packages=./...` capability audit completed",
+        "`capslock` capability analysis failed.",
     )
 }

@@ -5,3 +5,4 @@ pub(crate) mod macro_descent;
 pub(crate) mod regex_cache;
 pub(crate) mod regions;
 pub(crate) mod rules;
+pub(crate) mod utf8_slice;

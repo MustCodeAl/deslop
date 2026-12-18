@@ -6,7 +6,7 @@ use core_runner::pack::PackScan;
 use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
 
-use crate::ast::scan_ts_ast;
+use crate::ast::{has_ts_safety_comment, scan_ts_ast};
 use crate::rules_catalog::build_ts_finding;
 use crate::strip::{has_ts_word, strip_ts_file};
 
@@ -24,26 +24,29 @@ pub fn scan_ts_sources(files: &[ScannedFile]) -> PackScan {
         return ts_files
             .par_iter()
             .map(|file| scan_single_ts_file(file))
-            .reduce(PackScan::default, |mut acc, item| {
-                acc.findings.extend(item.findings);
-                acc.assumptions.allow_attributes = acc
-                    .assumptions
-                    .allow_attributes
-                    .saturating_add(item.assumptions.allow_attributes);
-                acc
-            });
+            .reduce(PackScan::default, merge_ts_scans);
     }
 
     let mut out = PackScan::default();
     for file in ts_files {
-        let item = scan_single_ts_file(file);
-        out.findings.extend(item.findings);
-        out.assumptions.allow_attributes = out
-            .assumptions
-            .allow_attributes
-            .saturating_add(item.assumptions.allow_attributes);
+        out = merge_ts_scans(out, scan_single_ts_file(file));
     }
     out
+}
+
+fn merge_ts_scans(mut acc: PackScan, item: PackScan) -> PackScan {
+    acc.findings.extend(item.findings);
+    acc.assumptions.allow_attributes = acc
+        .assumptions
+        .allow_attributes
+        .saturating_add(item.assumptions.allow_attributes);
+    for (cap, count) in item.assumptions.capabilities {
+        if count > 0 {
+            let entry = acc.assumptions.capabilities.entry(cap).or_insert(0);
+            *entry = entry.saturating_add(count);
+        }
+    }
+    acc
 }
 
 fn scan_single_ts_file(file: &ScannedFile) -> PackScan {
@@ -60,8 +63,39 @@ fn scan_single_ts_file(file: &ScannedFile) -> PackScan {
                 || l.contains("eslint-disable")
         })
         .count();
+    let mut capabilities = std::collections::BTreeMap::new();
+    if raw.contains("child_process")
+        || raw.contains("Bun.spawn")
+        || raw.contains("fetch(")
+        || raw.contains("WebSocket")
+        || raw.contains("node:http")
+        || raw.contains("node:net")
+        || raw.contains("eval(")
+        || raw.contains("new Function(")
+    {
+        for line in &raw_lines {
+            let t = line.trim();
+            if t.starts_with("//") {
+                continue;
+            }
+            if t.contains("child_process") || t.contains("Bun.spawn(") {
+                *capabilities.entry("exec".to_string()).or_insert(0) += 1;
+            }
+            if t.contains("fetch(")
+                || t.contains("new WebSocket(")
+                || t.contains("node:http")
+                || t.contains("node:net")
+            {
+                *capabilities.entry("network".to_string()).or_insert(0) += 1;
+            }
+            if has_ts_word(t, "eval") && t.contains("eval(") || t.contains("new Function(") {
+                *capabilities.entry("dynamic_eval".to_string()).or_insert(0) += 1;
+            }
+        }
+    }
     let assumptions = CodeAssumptions {
         allow_attributes,
+        capabilities,
         ..CodeAssumptions::default()
     };
     PackScan {
@@ -161,6 +195,17 @@ pub(crate) fn scan_ts_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
         if is_voided_promise(&stripped, idx) {
             findings.push(build_ts_finding(
                 "TS_VOIDED_PROMISE",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
+        }
+
+        if (code.contains(" as unknown as ") || code.contains(" as any as "))
+            && !has_ts_safety_comment(raw_lines, line_no)
+        {
+            findings.push(build_ts_finding(
+                "TS_TYPE_LAUNDERING",
                 &file.rel_path,
                 line_no,
                 raw_line,
@@ -269,10 +314,11 @@ fn has_non_empty_fallback_literal(raw_line: &str) -> bool {
         let mut from = 0usize;
         while let Some(rel) = raw_line[from..].find(op) {
             let after = raw_line[from + rel + op.len()..].trim_start();
-            if let Some(quote) = after.chars().next().filter(|&c| c == '"' || c == '\'') {
+            let mut chars = after.chars();
+            if let Some(quote) = chars.next().filter(|&c| c == '"' || c == '\'') {
                 let mut escaped = false;
                 let mut body = String::new();
-                for ch in after[1..].chars() {
+                for ch in chars {
                     if escaped {
                         body.push(ch);
                         escaped = false;

@@ -332,6 +332,15 @@ pub const RUST_RULES: &[RuleSpec] = &[
         why: "Unexplained `#[ignore]` attributes silently disable failing or obsolete tests while keeping `cargo test` green.",
         fix: "Fix and enable the test, or explain the external constraint in `#[ignore = \"Requires live Postgres socket in CI\"]` (>= 12 chars).",
     },
+    RuleSpec {
+        id: "RUST_UTF8_BYTE_SLICE",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Indexes a `str` or `String` with a non-zero byte range without checking UTF-8 char boundaries.",
+        why: "Byte-slicing `&s[..n]` or `&s[a..b]` panics at runtime whenever index falls inside a multi-byte UTF-8 character or exceeds length.",
+        fix: "Use `.get(..n)`, `.chars().take(n)`, or guard the slice explicitly with `.is_char_boundary(...)` or `.is_ascii()`.",
+    },
 ];
 
 /// Builds a typed Rust finding using metadata from `RUST_RULES`.
@@ -377,7 +386,7 @@ mod tests {
 
     #[test]
     fn all_rust_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(RUST_RULES.len(), 36);
+        assert_eq!(RUST_RULES.len(), 37);
         let mut seen = BTreeSet::new();
         for rule in RUST_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

@@ -9,10 +9,11 @@ use core_runner::pack::PackScan;
 use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
 
+use super::assumptions::{count_stripped_assumptions, merge_assumptions};
 use super::checks::{
     check_unsafe_and_lint_attrs, has_box_dyn_error_pub_api, has_piped_drain, has_raw_bool_param,
-    has_sql_begin_deferred, has_std_mutex_across_await, has_unsafe_token, is_library_source,
-    is_silent_error_drop, is_unbounded_channel, missing_mod_target,
+    has_sql_begin_deferred, has_std_mutex_across_await, is_library_source, is_silent_error_drop,
+    is_unbounded_channel, missing_mod_target,
 };
 use super::idioms::{
     has_borrowed_owned_param, has_deny_warnings_attr, has_mem_forget, has_poison_into_inner,
@@ -22,8 +23,9 @@ use crate::ast::async_rules::collect_async_findings;
 use crate::ast::regex_cache::collect_uncached_regex_findings;
 use crate::ast::regions::strip_rust_with_parsed_ast;
 use crate::ast::rules::collect_ast_signature_findings;
+use crate::ast::utf8_slice::collect_utf8_byte_slice_findings;
 use crate::rules_catalog::make_finding;
-use crate::strip::{StrippedLine, has_macro_call, has_method_call, has_word};
+use crate::strip::{StrippedLine, has_macro_call, has_method_call};
 
 const CLONE_DENSITY_THRESHOLD: usize = 8;
 
@@ -46,40 +48,6 @@ pub fn scan_rust_sources(root: &Path, files: &[ScannedFile]) -> PackScan {
 fn merge_pack_scans(mut a: PackScan, b: PackScan) -> PackScan {
     a.findings.extend(b.findings);
     a.assumptions = merge_assumptions(a.assumptions, b.assumptions);
-    a
-}
-
-fn count_stripped_assumptions(stripped: &[StrippedLine]) -> CodeAssumptions {
-    let mut assumptions = CodeAssumptions::default();
-    for line in stripped {
-        if line.in_test {
-            continue;
-        }
-        let trimmed = line.code.trim();
-        if trimmed.starts_with("#[allow(") || trimmed.starts_with("#![allow(") {
-            assumptions.allow_attributes += 1;
-        }
-        if has_unsafe_token(trimmed) {
-            assumptions.unsafe_blocks += 1;
-        }
-        if has_word(trimmed, "extern") && trimmed.contains('"') {
-            assumptions.ffi_externs += 1;
-        }
-        if has_macro_call(trimmed, "asm")
-            || has_macro_call(trimmed, "naked_asm")
-            || has_macro_call(trimmed, "global_asm")
-        {
-            assumptions.inline_asm += 1;
-        }
-    }
-    assumptions
-}
-
-fn merge_assumptions(mut a: CodeAssumptions, b: CodeAssumptions) -> CodeAssumptions {
-    a.allow_attributes = a.allow_attributes.saturating_add(b.allow_attributes);
-    a.unsafe_blocks = a.unsafe_blocks.saturating_add(b.unsafe_blocks);
-    a.ffi_externs = a.ffi_externs.saturating_add(b.ffi_externs);
-    a.inline_asm = a.inline_asm.saturating_add(b.inline_asm);
     a
 }
 
@@ -186,6 +154,9 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile, path_index: &BTreeSet<
         }
         if raw.contains("Regex::new(") {
             collect_uncached_regex_findings(file, &raw_lines, &stripped, ast_file, &mut findings);
+        }
+        if raw.contains("[..") || raw.contains("..]") || raw.contains("..=") {
+            collect_utf8_byte_slice_findings(file, &raw_lines, &stripped, ast_file, &mut findings);
         }
     }
 
@@ -399,6 +370,14 @@ fn scan_resource_and_module_line(
     {
         findings.push(make_finding("RUST_UNCACHED_REGEX", file, line_no, raw_line));
     }
+    if meta.parse_mode == ParseMode::Lexical && is_prod && has_lexical_utf8_slice(code) {
+        findings.push(make_finding(
+            "RUST_UTF8_BYTE_SLICE",
+            file,
+            line_no,
+            raw_line,
+        ));
+    }
     if trimmed.starts_with("pub use ")
         && trimmed.contains("::*;")
         && !trimmed.contains("self::*")
@@ -457,6 +436,24 @@ fn append_file_level_findings(
         );
         findings.push(f);
     }
+}
+
+fn has_lexical_utf8_slice(code: &str) -> bool {
+    for pat in [".as_str()[..", ".trim()[.."] {
+        let mut from = 0usize;
+        while let Some(rel) = code[from..].find(pat) {
+            let after = &code[from + rel + pat.len()..];
+            if after
+                .as_bytes()
+                .first()
+                .is_some_and(|b| matches!(b, b'1'..=b'9'))
+            {
+                return true;
+            }
+            from += rel + pat.len();
+        }
+    }
+    false
 }
 
 #[cfg(test)]

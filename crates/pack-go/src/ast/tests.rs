@@ -224,3 +224,24 @@ func AsyncPipeDrain(cmd *exec.Cmd, dst io.Writer, handleErr func(error)) error {
     let pairs: Vec<(&str, usize)> = hits.iter().map(|f| (f.rule_id.as_str(), f.line)).collect();
     assert_eq!(pairs, vec![("GO_TICKER_NO_STOP", 16)]);
 }
+
+#[test]
+fn ast_detects_bg_ui_mutation_outside_post_ui() {
+    let src = "\
+package view
+import \"example.com/app/ui\"
+func Load(status *ui.Signal[string]) {
+    go func() {
+        status.Set(\"bad\")
+    }()
+    go func() {
+        ui.PostUI(func() {
+            status.Set(\"good\")
+        })
+    }()
+}
+";
+    let hits = scan_go_src("ui/view.go", src);
+    let pairs: Vec<(&str, usize)> = hits.iter().map(|f| (f.rule_id.as_str(), f.line)).collect();
+    assert_eq!(pairs, vec![("GO_BG_UI_MUTATION", 5)]);
+}
