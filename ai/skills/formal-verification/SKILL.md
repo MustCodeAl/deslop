@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 A model or invariant check that you have never seen fail proves nothing. Apply these 7 rules whenever building or updating formal/exhaustive state checks:
 
-1. **True to the code**: Map every state variable and atomic transition 1-to-1 to real code paths and identifiers.
+1. **True to the code**: Map every state variable and atomic transition 1-to-1 to real code paths and identifiers (e.g. distinguish combined single-transaction CAS+receipt vs. split steps, pre-cancel watermark updates, and retryable vs. deterministic replay cache states).
 2. **Able to fail**: Temporarily remove a guard or reorder a step in real code (or a scratch copy), run the model/check, verify it fails loudly with a clear failing trace (counterexample), then revert the scratch break.
 3. **Findings stay findings**: Never weaken a property or add assumptions just to turn a failing check green; fix the code or report the counterexample clearly.
 4. **Honest about scope**: State bounded exploration depths, concurrency assumptions, and excluded failure modes explicitly.

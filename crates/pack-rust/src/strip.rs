@@ -30,6 +30,7 @@ pub fn strip_rust_file(source: &str) -> Vec<StrippedLine> {
     let mut result = Vec::with_capacity(raw_lines.len());
 
     let mut pending_test = false;
+    let mut test_attr_brackets = 0isize;
     let mut test_depth: Option<isize> = None;
 
     let mut brace_depth = 0isize;
@@ -49,6 +50,10 @@ pub fn strip_rust_file(source: &str) -> Vec<StrippedLine> {
 
         if is_test_attribute(trimmed) && test_depth.is_none() {
             pending_test = true;
+            test_attr_brackets = 0;
+        }
+        if pending_test {
+            test_attr_brackets += count_char(&code, '[') - count_char(&code, ']');
         }
         let mut line_in_test = test_depth.is_some();
         if pending_test {
@@ -56,11 +61,19 @@ pub fn strip_rust_file(source: &str) -> Vec<StrippedLine> {
             if trimmed.contains('{') {
                 test_depth = Some(line_opens - line_closes);
                 pending_test = false;
+                test_attr_brackets = 0;
                 if test_depth == Some(0) && trimmed.contains('}') {
                     test_depth = None;
                 }
-            } else if trimmed.ends_with(';') {
+            } else if test_attr_brackets <= 0
+                && (trimmed.ends_with(';')
+                    || (brace_depth > 0 && (trimmed.ends_with(',') || trimmed.contains('}'))))
+            {
                 pending_test = false;
+                test_attr_brackets = 0;
+                if brace_depth > 0 && trimmed.starts_with('}') {
+                    line_in_test = false;
+                }
             }
         } else if let Some(depth) = test_depth {
             let next = depth + line_opens - line_closes;
@@ -396,6 +409,30 @@ mod tests {
         assert!(
             helper_line.in_test,
             "helper inside #[cfg(test)] mod tests after #[test] fn a() must keep in_test == true"
+        );
+    }
+
+    #[test]
+    fn cfg_test_struct_field_does_not_leak_into_following_prod_fn() {
+        let src = r#"
+pub struct Config {
+    pub name: String,
+    #[cfg(test)]
+    pub test_hook: u32,
+}
+
+pub fn prod_after_struct(v: Option<i32>) -> i32 {
+    v.unwrap()
+}
+"#;
+        let lines = strip_rust_file(src);
+        let prod_unwrap = lines
+            .iter()
+            .find(|l| l.code.contains("v.unwrap()"))
+            .expect("prod unwrap line present");
+        assert!(
+            !prod_unwrap.in_test,
+            "#[cfg(test)] struct field must not mark subsequent production function as in_test"
         );
     }
 }

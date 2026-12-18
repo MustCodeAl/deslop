@@ -112,6 +112,15 @@ pub const CORE_RULES: &[RuleSpec] = &[
         why: "Excessive `GITHUB_TOKEN` permissions or running untrusted fork code in `pull_request_target` leaks repository write tokens and secrets.",
         fix: "Declare minimal `permissions` (`contents: read`) and avoid checking out `github.event.pull_request.head.*` under `pull_request_target`.",
     },
+    RuleSpec {
+        id: "CORE_GHA_TAR_MACOS_METADATA",
+        lang: Lang::Agnostic,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "GitHub Actions workflow creates a `tar` archive without `COPYFILE_DISABLE=1` or `--no-mac-metadata`.",
+        why: "On macOS runners, BSD `tar` embeds `._*` AppleDouble resource-fork files that pollute extracted archives and fail GNU/cross-platform checks.",
+        fix: "Prefix the command with `COPYFILE_DISABLE=1 tar ...` or pass `--no-mac-metadata` (or set `COPYFILE_DISABLE: \"1\"` in step `env:`).",
+    },
 ];
 
 /// Output of scanning a workspace with language-agnostic rules.

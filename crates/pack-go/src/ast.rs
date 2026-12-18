@@ -2,34 +2,18 @@
 
 mod helpers;
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use core_contract::types::Finding;
 use core_scanner::walker::ScannedFile;
-use tree_sitter::{Node, Parser, Tree};
-
-thread_local! {
-    static GO_PARSER: RefCell<Option<Parser>> = const { RefCell::new(None) };
-}
-
-fn parse_go_tree(raw: &str) -> Option<Tree> {
-    GO_PARSER.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        if guard.is_none() {
-            let mut parser = Parser::new();
-            parser.set_language(&tree_sitter_go::LANGUAGE.into()).ok()?;
-            *guard = Some(parser);
-        }
-        guard.as_mut()?.parse(raw, None)
-    })
-}
+use tree_sitter::Node;
 
 use self::helpers::{
     assigned_to_struct_field, composite_literal_has_field, detect_main_package,
     is_errorf_unwrapped_err, is_post_ui_call, is_reactive_ui_source, is_signal_mutation_call,
-    is_unbounded_http_body_arg, node_text, params_look_like_http_handler, return_mentions_ident,
-    returned_directly, short_decl_var_name, stop_receiver_ident, subtree_has_sql_concat,
+    is_ui_node_return_fn, is_unbounded_http_body_arg, node_text, params_look_like_http_handler,
+    parse_go_tree, return_mentions_ident, returned_directly, short_decl_var_name,
+    stop_receiver_ident, subtree_has_sql_concat,
 };
 use crate::rules_catalog::build_go_finding;
 
@@ -110,6 +94,7 @@ struct TrackedTicker {
 #[derive(Default)]
 struct FnScopeState {
     handler_scope: HandlerScope,
+    in_ui_render_fn: bool,
     for_loop_depth: usize,
     saw_max_bytes_reader: FlagState,
     unbounded_http_read_lines: Vec<usize>,
@@ -165,8 +150,10 @@ impl GoAstVisitor<'_> {
                 } else {
                     HandlerScope::Outside
                 };
+                let in_ui_render_fn = self.ui_reactive && is_ui_node_return_fn(node, self.bytes);
                 self.fn_stack.push(FnScopeState {
                     handler_scope,
+                    in_ui_render_fn,
                     ..FnScopeState::default()
                 });
                 self.visit_children(node);
@@ -187,6 +174,7 @@ impl GoAstVisitor<'_> {
                 };
                 self.fn_stack.push(FnScopeState {
                     handler_scope,
+                    in_ui_render_fn: false,
                     ..FnScopeState::default()
                 });
                 self.visit_children(node);
@@ -390,11 +378,15 @@ impl GoAstVisitor<'_> {
         }
 
         if self.ui_reactive
-            && self.goroutine_depth > 0
-            && self.post_ui_depth == 0
             && is_signal_mutation_call(field_name, node.child_by_field_name("arguments"))
         {
-            self.emit("GO_BG_UI_MUTATION", node);
+            if self.goroutine_depth > 0 && self.post_ui_depth == 0 {
+                self.emit("GO_BG_UI_MUTATION", node);
+            } else if self.fn_stack.last().is_some_and(|f| f.in_ui_render_fn)
+                && self.post_ui_depth == 0
+            {
+                self.emit("GO_VIEW_RENDER_SIGNAL_WRITE", node);
+            }
         }
 
         self.track_pipe_call(func_text, field_name, call_line);

@@ -368,4 +368,26 @@ pub const RUST_PROBES: &[RuleProbe] = &[
             "pub fn preview(s: &str) -> String { s.chars().take(8).collect() }\n",
         )],
     },
+    RuleProbe {
+        rule_id: "RUST_HTTP_CLIENT_NO_TIMEOUT",
+        bad_files: &[(
+            "src/main.rs",
+            "pub fn client() -> reqwest::Client { reqwest::Client::new() }\n",
+        )],
+        good_files: &[(
+            "src/main.rs",
+            "pub fn client() -> reqwest::Client { reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap_or_default() }\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "RUST_UNBOUNDED_BODY_TO_BYTES",
+        bad_files: &[(
+            "src/main.rs",
+            "async fn read(body: Body) { let _ = axum::body::to_bytes(body, usize::MAX).await; }\n",
+        )],
+        good_files: &[(
+            "src/main.rs",
+            "const MAX_BODY: usize = 4 * 1024 * 1024;\nasync fn read(body: Body) -> usize { axum::body::to_bytes(body, MAX_BODY).await.map(|b| b.len()).unwrap_or(0) }\n",
+        )],
+    },
 ];

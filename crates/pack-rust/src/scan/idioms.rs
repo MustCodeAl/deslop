@@ -206,3 +206,56 @@ fn extract_quoted_ignore_reason(raw: &str) -> Option<String> {
     }
     None
 }
+
+pub(crate) fn has_unbounded_reqwest_client(code: &str, full_code: &str) -> bool {
+    let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.contains("reqwest::Client::new()")
+        || compact.contains("reqwest::blocking::Client::new()")
+        || compact.contains("reqwest::get(")
+        || compact.contains("reqwest::blocking::get(")
+    {
+        return true;
+    }
+    compact.contains("Client::new()")
+        && !compact.contains("::Client::new()")
+        && full_code.contains("use reqwest::")
+        && full_code.contains("Client")
+        && !full_code.contains("struct Client")
+}
+
+pub(crate) fn has_unbounded_body_to_bytes(lines: &[StrippedLine], start: usize) -> bool {
+    let cur = lines[start].code.as_str();
+    if !cur.contains("to_bytes(") {
+        return false;
+    }
+    let mut span = String::new();
+    for line in lines.iter().skip(start).take(5) {
+        span.push(' ');
+        span.push_str(line.code.trim());
+        if line.code.contains("usize::MAX") {
+            return true;
+        }
+        if line.code.contains(';') {
+            break;
+        }
+    }
+    span.contains("usize::MAX")
+}
+
+pub(crate) fn has_lexical_utf8_slice(code: &str) -> bool {
+    for pat in [".as_str()[..", ".trim()[.."] {
+        let mut from = 0usize;
+        while let Some(rel) = code[from..].find(pat) {
+            let after = &code[from + rel + pat.len()..];
+            if after
+                .as_bytes()
+                .first()
+                .is_some_and(|b| matches!(b, b'1'..=b'9'))
+            {
+                return true;
+            }
+            from += rel + pat.len();
+        }
+    }
+    false
+}

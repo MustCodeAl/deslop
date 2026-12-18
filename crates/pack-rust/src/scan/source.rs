@@ -16,7 +16,8 @@ use super::checks::{
     is_unbounded_channel, missing_mod_target,
 };
 use super::idioms::{
-    has_borrowed_owned_param, has_deny_warnings_attr, has_mem_forget, has_poison_into_inner,
+    has_borrowed_owned_param, has_deny_warnings_attr, has_lexical_utf8_slice, has_mem_forget,
+    has_poison_into_inner, has_unbounded_body_to_bytes, has_unbounded_reqwest_client,
     has_unjustified_ignore_test, is_blocking_call, is_non_prelude_glob_import,
 };
 use crate::ast::async_rules::collect_async_findings;
@@ -378,6 +379,22 @@ fn scan_resource_and_module_line(
             raw_line,
         ));
     }
+    if is_prod && has_unbounded_reqwest_client(code, meta.full_code()) {
+        findings.push(make_finding(
+            "RUST_HTTP_CLIENT_NO_TIMEOUT",
+            file,
+            line_no,
+            raw_line,
+        ));
+    }
+    if is_prod && has_unbounded_body_to_bytes(stripped, idx) {
+        findings.push(make_finding(
+            "RUST_UNBOUNDED_BODY_TO_BYTES",
+            file,
+            line_no,
+            raw_line,
+        ));
+    }
     if trimmed.starts_with("pub use ")
         && trimmed.contains("::*;")
         && !trimmed.contains("self::*")
@@ -436,24 +453,6 @@ fn append_file_level_findings(
         );
         findings.push(f);
     }
-}
-
-fn has_lexical_utf8_slice(code: &str) -> bool {
-    for pat in [".as_str()[..", ".trim()[.."] {
-        let mut from = 0usize;
-        while let Some(rel) = code[from..].find(pat) {
-            let after = &code[from + rel + pat.len()..];
-            if after
-                .as_bytes()
-                .first()
-                .is_some_and(|b| matches!(b, b'1'..=b'9'))
-            {
-                return true;
-            }
-            from += rel + pat.len();
-        }
-    }
-    false
 }
 
 #[cfg(test)]

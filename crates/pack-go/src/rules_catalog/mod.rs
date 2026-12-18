@@ -1,11 +1,11 @@
-//! Canonical catalog of all 16 Go static D0 rules with self-explanatory descriptions.
+//! Canonical catalog of all 18 Go static D0 rules with self-explanatory descriptions.
 
 mod probes;
 pub use probes::GO_PROBES;
 
 use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 
-/// All 16 Go D0 rules (15 source rules + 1 `.go-arch-lint.yml` boundary rule).
+/// All 18 Go D0 rules (17 source rules + 1 `.go-arch-lint.yml` boundary rule).
 pub const GO_RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "GO_IGNORED_ERROR",
@@ -160,6 +160,15 @@ pub const GO_RULES: &[RuleSpec] = &[
         why: "Mutating UI signals from worker goroutines causes off-thread data races and torn widget redraws.",
         fix: "Marshal the state update onto the UI thread with `ui.PostUI(func() { signal.Set(value) })`.",
     },
+    RuleSpec {
+        id: "GO_VIEW_RENDER_SIGNAL_WRITE",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Synchronous `.Set(...)` or `.Update(...)` signal write inside a UI render function returning `ui.Node`.",
+        why: "Mutating reactive signals during render creates feedback-loop redraws, torn frame state, and violates retained-view purity.",
+        fix: "Compute derived display values via `ui.NewMemo` or `s.Dynamic` during render, and move signal writes into event handlers (`OnClick`) or `ui.Watch`.",
+    },
 ];
 
 /// Builds a typed Go finding using metadata from `GO_RULES`.
@@ -205,7 +214,7 @@ mod tests {
 
     #[test]
     fn all_go_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(GO_RULES.len(), 17);
+        assert_eq!(GO_RULES.len(), 18);
         let mut seen = BTreeSet::new();
         for rule in GO_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

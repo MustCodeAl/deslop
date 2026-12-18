@@ -53,6 +53,7 @@ pub fn run_go_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
         ("go_fmt", run_gofmt_step),
         ("go_vet", run_govet_step),
         ("go_mygo_vet", run_mygovet_step),
+        ("go_mobile_tags", run_gomobile_tags_step),
         ("go_test_race", run_gotest_race_step),
         ("go_golangci_lint", run_golangci_step),
         ("go_deadcode", run_deadcode_step),
@@ -65,8 +66,12 @@ pub fn run_go_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
         let has_mygo = mod_root.join("go.mod").is_file()
             && fs::read_to_string(mod_root.join("go.mod"))
                 .is_ok_and(|raw| raw.contains("github.com/egoist/mygo/cmd/mygo"));
+        let has_mobile_tags = mod_has_mobile_build_tags(mod_root);
         for (name, func) in planned {
             if *name == "go_mygo_vet" && !has_mygo {
+                continue;
+            }
+            if *name == "go_mobile_tags" && !has_mobile_tags {
                 continue;
             }
             let qualified = qualify_step_name(name, sub);
@@ -224,11 +229,55 @@ fn run_gotest_race_step(root: &Path) -> StepResult {
     run_bounded_step(
         "go_test_race",
         "go",
-        &["test", "-race", "./..."],
+        &["test", "-race", "-shuffle=on", "-count=1", "./..."],
         root,
-        "`go test -race ./...` passed with zero data races",
-        "`go test -race ./...` failed or detected a race condition.",
+        "`go test -race -shuffle=on -count=1 ./...` passed with zero data races",
+        "`go test -race -shuffle=on -count=1 ./...` failed or detected a race condition.",
     )
+}
+
+fn run_gomobile_tags_step(root: &Path) -> StepResult {
+    if probe_tool("go", "version", root).is_none() {
+        return missing_tool_step("go_mobile_tags", "https://go.dev/dl/");
+    }
+    run_bounded_step(
+        "go_mobile_tags",
+        "go",
+        &["test", "-tags", "ios", "-run", "^$", "./..."],
+        root,
+        "`go test -tags ios -run ^$ ./...` compiled all mobile-tagged Go packages cleanly",
+        "`go test -tags ios -run ^$ ./...` failed — check `//go:build ios || android` stub parity.",
+    )
+}
+
+fn mod_has_mobile_build_tags(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if path.is_dir() {
+            if matches!(name_str.as_ref(), "build" | "vendor" | ".git") {
+                continue;
+            }
+            if mod_has_mobile_build_tags(&path) {
+                return true;
+            }
+            continue;
+        }
+        if name_str.ends_with(".go")
+            && fs::read_to_string(&path).is_ok_and(|raw| {
+                raw.lines().take(20).any(|l| {
+                    l.starts_with("//go:build") && (l.contains("ios") || l.contains("android"))
+                })
+            })
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn run_golangci_step(root: &Path) -> StepResult {

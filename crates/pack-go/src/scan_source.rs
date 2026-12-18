@@ -269,7 +269,9 @@ pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
                     .unwrap_or(0)
                     - isize::try_from(code.bytes().filter(|&b| b == b'}').count()).unwrap_or(0);
                 if (code.contains(".Set(") || code.contains(".Update("))
-                    && !code.contains("PostUI(")
+                    && !(code.contains("PostUI(")
+                        || code.contains("postUI(")
+                        || code.contains("post_ui("))
                 {
                     findings.push(build_go_finding(
                         "GO_BG_UI_MUTATION",

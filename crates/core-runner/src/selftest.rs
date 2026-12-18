@@ -315,7 +315,7 @@ mod tests {
     fn selftest_catches_core_and_receipt_defects() {
         let rep = run_selftest(&[], SelftestKeepMode::Cleanup);
         assert!(rep.passed, "expected selftest pass, got: {:?}", rep.rows);
-        assert_eq!(rep.total, 13);
+        assert_eq!(rep.total, 14);
         assert!(rep.scratch_dir.is_none());
     }
 

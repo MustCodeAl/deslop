@@ -1,4 +1,4 @@
-//! Canonical catalog of all 36 Rust static D0 rules with self-explanatory descriptions.
+//! Canonical catalog of all 39 Rust static D0 rules with self-explanatory descriptions.
 
 mod probes;
 pub use probes::RUST_PROBES;
@@ -6,7 +6,7 @@ pub use probes::RUST_PROBES;
 use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 use core_scanner::walker::ScannedFile;
 
-/// All 36 Rust D0 rules (31 source rules + 5 `Cargo.toml` manifest rules).
+/// All 39 Rust D0 rules (34 source rules + 5 `Cargo.toml` manifest rules).
 pub const RUST_RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "RUST_PROD_UNWRAP",
@@ -341,6 +341,24 @@ pub const RUST_RULES: &[RuleSpec] = &[
         why: "Byte-slicing `&s[..n]` or `&s[a..b]` panics at runtime whenever index falls inside a multi-byte UTF-8 character or exceeds length.",
         fix: "Use `.get(..n)`, `.chars().take(n)`, or guard the slice explicitly with `.is_char_boundary(...)` or `.is_ascii()`.",
     },
+    RuleSpec {
+        id: "RUST_HTTP_CLIENT_NO_TIMEOUT",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Constructs `reqwest::Client::new()` or calls `reqwest::get(...)` without explicit timeouts.",
+        why: "Default `reqwest::Client::new()` has no request timeout, letting stalled sockets or hanging upstreams tie up worker tasks indefinitely.",
+        fix: "Build the client via `reqwest::Client::builder().connect_timeout(...).timeout(...).build()`.",
+    },
+    RuleSpec {
+        id: "RUST_UNBOUNDED_BODY_TO_BYTES",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Buffers an HTTP body using `to_bytes(..., usize::MAX)` without a byte limit.",
+        why: "Passing `usize::MAX` lets a single malicious or runaway upstream/client payload exhaust process memory (OOM).",
+        fix: "Pass a bounded `MAX_*_BODY_BYTES` constant (e.g. `16 * 1024 * 1024`) to `to_bytes` instead of `usize::MAX`.",
+    },
 ];
 
 /// Builds a typed Rust finding using metadata from `RUST_RULES`.
@@ -386,7 +404,7 @@ mod tests {
 
     #[test]
     fn all_rust_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(RUST_RULES.len(), 37);
+        assert_eq!(RUST_RULES.len(), 39);
         let mut seen = BTreeSet::new();
         for rule in RUST_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

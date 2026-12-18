@@ -25,8 +25,13 @@ These principles govern every code change, architecture decision, and review in 
 ## 4. Fail-Closed Security and Bounded Resources
 - Database, auth, and config read errors must fail closed (reject or abort instead of falling back to permissive defaults like `open_execution_policy`).
 - Replace UTF-8 byte-index string slicing (`&s[..n]`) in Rust with char-boundary-safe helpers (`floor_char_boundary`, `get`, `chars`, `strip_prefix`), confine workspace paths via deepest-existing-ancestor `canonicalize` / `EvalSymlinks` (including missing target children), and enforce outbound HTTP SSRF checks (blocking loopback/private/metadata IPs on initial connect and every redirect).
-- Persist secrets and config atomically via sibling temp-file write, sync, and rename—never truncate-and-write in place.
-- Bound every subprocess pipe (`wait_with_output` or dual drains), subprocess deadline (`exec.CommandContext` with timeout), HTTP client timeout (`&http.Client{Timeout: ...}`), HTTP body/decompressor read (`io.LimitReader` / `.take(limit)`), and queue depth. Never run synchronous subprocess or network I/O on a UI main thread.
+- Persist secrets and config atomically via sibling temp-file write, sync, and rename—never truncate-and-write in place. Persist paired CAS state transitions + idempotency receipts inside a **single** transaction (`TransactionBehavior::Immediate` in SQLite), never split across separate transactions where a crash or cancel can leave partial truth.
+- Advance watermark/read cursors *before* awaiting or emitting pre-cancel notifications so interrupted or raced operations never replay stale tails. Separate retryable transient errors from deterministic terminal failures in single-flight replay caches.
+- Single-daemon data directories must hold an OS advisory lock (`flock`) across the whole Core lifetime and guard owner-privileged runtime mutations with an ephemeral startup token rather than trusting any localhost caller or static config secret.
+- Bound every subprocess pipe (`wait_with_output` or dual drains), subprocess deadline (`exec.CommandContext` with timeout), HTTP client timeout (`&http.Client{Timeout: ...}`, `reqwest::Client::builder().timeout(...)`), HTTP body/decompressor read (`io.LimitReader` / `to_bytes(..., MAX)` / `.take(limit)`), and queue depth. Never run synchronous subprocess or network I/O on a UI main thread.
+- Package release tarballs on macOS with `COPYFILE_DISABLE=1` (`--no-mac-metadata`) so AppleDouble `._*` sidecar entries never leak into Linux/Windows distributions.
+- Keep RAII `Drop` guards free of heavy service back-references (`Arc<AsyncRwLock<State>>` or narrow watch/cancel handles instead of `Arc<Service>`) so submodules remain acyclic and zero-tangle.
+- Keep reactive UI render bodies pure: never write UI signals (`.Set`/`.Update`) directly inside render functions or background goroutines; marshal worker updates through `PostUI(...)`/`postUI(...)`.
 
 ## 5. Cross-Platform Readiness
 - Support macOS (Apple Silicon), headless Linux servers, and Windows remote workflows cleanly without assuming interactive GUI browsers on remote hosts.

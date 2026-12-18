@@ -245,3 +245,30 @@ func Load(status *ui.Signal[string]) {
     let pairs: Vec<(&str, usize)> = hits.iter().map(|f| (f.rule_id.as_str(), f.line)).collect();
     assert_eq!(pairs, vec![("GO_BG_UI_MUTATION", 5)]);
 }
+
+#[test]
+fn ast_recognizes_private_post_ui_helpers_and_catches_view_render_signal_write() {
+    let src = "\
+package view
+import \"example.com/app/ui\"
+type Panel struct { postUI func(func()); sig *ui.Signal[string] }
+func (p *Panel) AsyncOK() {
+    go func() {
+        p.postUI(func() {
+            p.sig.Set(\"ok\")
+        })
+    }()
+}
+func RenderBad(s *ui.Signal[int]) []ui.Node {
+    s.Set(1)
+    return []ui.Node{
+        ui.Button(\"go\").OnClick(func() {
+            s.Set(2)
+        }),
+    }
+}
+";
+    let hits = scan_go_src("ui/panel.go", src);
+    let pairs: Vec<(&str, usize)> = hits.iter().map(|f| (f.rule_id.as_str(), f.line)).collect();
+    assert_eq!(pairs, vec![("GO_VIEW_RENDER_SIGNAL_WRITE", 12)]);
+}

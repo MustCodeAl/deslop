@@ -29,7 +29,8 @@ cargo test --workspace
    - Undocumented `unsafe` (`// SAFETY:`), `mem::transmute`, unsound safe wrappers, `mem::forget` leaks.
    - Reachable `unwrap()` / `expect()` / `panic!()` / `Drop` panics / unchecked indexing / truncating `as` casts.
    - `MutexGuard` held across `.await`, blocking I/O in `async fn`, poisoned locks recovered via `.into_inner()`.
-   - Custom `Ord` disagreeing with `PartialEq` / `Hash`; SQLite `DEFERRED` write transactions under WAL.
+   - Custom `Ord` disagreeing with `PartialEq` / `Hash`; SQLite `DEFERRED` write transactions under WAL; split CAS+receipt transactions; replay caches conflating retryable vs. deterministic errors; pre-cancel watermark cursor not advanced.
+   - `reqwest::Client::new()` / `reqwest::get()` without timeouts; `to_bytes(..., usize::MAX)` unbounded HTTP body buffering; RAII `Drop` guards holding back-references to parent services instead of narrow handles (`Arc<RwLock<_>>` / `watch::Sender`).
 2. **Error Handling (`Must fix` / `Should fix`)**:
    - Library public APIs returning `String`, `()`, `Box<dyn Error>`, or `anyhow::Error` instead of a typed error enum implementing `Display` + `std::error::Error`.
    - Swallowed errors (`let _ = ...`), `map_err(|_| ...)` dropping context, or bare error strings lacking file/input details.

@@ -206,4 +206,15 @@ pub const GO_PROBES: &[RuleProbe] = &[
             "package view\nimport \"example.com/app/ui\"\nfunc Load(status *ui.Signal[string]) {\n  go func() {\n    ui.PostUI(func() {\n      status.Set(\"ready\")\n    })\n  }()\n}\n",
         )],
     },
+    RuleProbe {
+        rule_id: "GO_VIEW_RENDER_SIGNAL_WRITE",
+        bad_files: &[(
+            "ui/card.go",
+            "package view\nimport \"example.com/app/ui\"\nfunc RenderCard(ready *ui.Signal[bool]) ui.Node {\n  ready.Set(true)\n  return ui.Text(\"hi\")\n}\n",
+        )],
+        good_files: &[(
+            "ui/card.go",
+            "package view\nimport \"example.com/app/ui\"\nfunc RenderCard(ready *ui.Signal[bool]) ui.Node {\n  return ui.Button(\"ok\").OnClick(func() {\n    ready.Set(true)\n  })\n}\n",
+        )],
+    },
 ];

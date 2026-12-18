@@ -39,10 +39,12 @@ pub(crate) fn scan_gha_workflow(
 ) {
     let check_injection = !disabled.contains("CORE_GHA_TEMPLATE_INJECTION");
     let check_trigger_perms = !disabled.contains("CORE_GHA_UNSAFE_TRIGGER_OR_PERMS");
-    if !check_injection && !check_trigger_perms {
+    let check_tar_metadata = !disabled.contains("CORE_GHA_TAR_MACOS_METADATA");
+    if !check_injection && !check_trigger_perms && !check_tar_metadata {
         return;
     }
 
+    let workflow_has_copyfile_env = content.contains("COPYFILE_DISABLE");
     let mut run_block_indent: Option<usize> = None;
     let mut has_pull_request_target = false;
     let mut pr_head_checkout_line: Option<(usize, String)> = None;
@@ -59,34 +61,68 @@ pub(crate) fn scan_gha_workflow(
         if let Some(base_indent) = run_block_indent {
             if indent <= base_indent {
                 run_block_indent = None;
-            } else if check_injection && line_has_untrusted_interpolation(trimmed) {
-                findings.push(gha_finding(
-                    "CORE_GHA_TEMPLATE_INJECTION",
-                    Severity::Error,
-                    file,
-                    line_no,
-                    "Untrusted GitHub event expression `${{ ... }}` interpolated directly into a workflow `run:` shell script.",
-                    "Attackers controlling issue/PR titles, bodies, branch names, or comments can inject arbitrary shell commands into CI.",
-                    "Bind `${{ ... }}` to an `env:` variable first and reference it safely via double-quoted `\"$VAR\"` inside `run:`.",
-                    trimmed,
-                ));
+            } else {
+                if check_injection && line_has_untrusted_interpolation(trimmed) {
+                    findings.push(gha_finding(
+                        "CORE_GHA_TEMPLATE_INJECTION",
+                        Severity::Error,
+                        file,
+                        line_no,
+                        "Untrusted GitHub event expression `${{ ... }}` interpolated directly into a workflow `run:` shell script.",
+                        "Attackers controlling issue/PR titles, bodies, branch names, or comments can inject arbitrary shell commands into CI.",
+                        "Bind `${{ ... }}` to an `env:` variable first and reference it safely via double-quoted `\"$VAR\"` inside `run:`.",
+                        trimmed,
+                    ));
+                }
+                if check_tar_metadata
+                    && !workflow_has_copyfile_env
+                    && line_has_unguarded_tar_create(trimmed)
+                {
+                    findings.push(gha_finding(
+                        "CORE_GHA_TAR_MACOS_METADATA",
+                        Severity::Warning,
+                        file,
+                        line_no,
+                        "`tar` archive creation in workflow `run:` script omits `COPYFILE_DISABLE=1` / `--no-mac-metadata`.",
+                        "macOS BSD `tar` embeds `._*` AppleDouble resource-fork entries inside release tarballs, breaking Linux/Windows unpackers and archive verifiers.",
+                        "Use `COPYFILE_DISABLE=1 tar ...` or pass `--no-mac-metadata` (or set `COPYFILE_DISABLE: \"1\"` in step `env:`).",
+                        trimmed,
+                    ));
+                }
             }
         }
 
         if let Some(after_run) = strip_yaml_run_key(trimmed) {
             if after_run == "|" || after_run == "|-" || after_run == ">" || after_run == ">-" {
                 run_block_indent = Some(indent);
-            } else if check_injection && line_has_untrusted_interpolation(after_run) {
-                findings.push(gha_finding(
-                    "CORE_GHA_TEMPLATE_INJECTION",
-                    Severity::Error,
-                    file,
-                    line_no,
-                    "Untrusted GitHub event expression `${{ ... }}` interpolated directly into a workflow `run:` shell command.",
-                    "Attackers controlling issue/PR titles, bodies, branch names, or comments can inject arbitrary shell commands into CI.",
-                    "Bind `${{ ... }}` to an `env:` variable first and reference it safely via double-quoted `\"$VAR\"` inside `run:`.",
-                    trimmed,
-                ));
+            } else {
+                if check_injection && line_has_untrusted_interpolation(after_run) {
+                    findings.push(gha_finding(
+                        "CORE_GHA_TEMPLATE_INJECTION",
+                        Severity::Error,
+                        file,
+                        line_no,
+                        "Untrusted GitHub event expression `${{ ... }}` interpolated directly into a workflow `run:` shell command.",
+                        "Attackers controlling issue/PR titles, bodies, branch names, or comments can inject arbitrary shell commands into CI.",
+                        "Bind `${{ ... }}` to an `env:` variable first and reference it safely via double-quoted `\"$VAR\"` inside `run:`.",
+                        trimmed,
+                    ));
+                }
+                if check_tar_metadata
+                    && !workflow_has_copyfile_env
+                    && line_has_unguarded_tar_create(after_run)
+                {
+                    findings.push(gha_finding(
+                        "CORE_GHA_TAR_MACOS_METADATA",
+                        Severity::Warning,
+                        file,
+                        line_no,
+                        "`tar` archive creation in workflow `run:` command omits `COPYFILE_DISABLE=1` / `--no-mac-metadata`.",
+                        "macOS BSD `tar` embeds `._*` AppleDouble resource-fork entries inside release tarballs, breaking Linux/Windows unpackers and archive verifiers.",
+                        "Use `COPYFILE_DISABLE=1 tar ...` or pass `--no-mac-metadata` (or set `COPYFILE_DISABLE: \"1\"` in step `env:`).",
+                        trimmed,
+                    ));
+                }
             }
         }
 
@@ -134,6 +170,36 @@ fn strip_yaml_run_key(trimmed: &str) -> Option<&str> {
     let candidate = trimmed.strip_prefix("- ").map_or(trimmed, str::trim_start);
     let rest = candidate.strip_prefix("run:")?;
     Some(rest.trim())
+}
+
+fn line_has_unguarded_tar_create(line: &str) -> bool {
+    if line.contains("COPYFILE_DISABLE=1") || line.contains("--no-mac-metadata") {
+        return false;
+    }
+    let words: Vec<&str> = line
+        .split(|c: char| c.is_whitespace() || matches!(c, '&' | '|' | ';'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    for (idx, word) in words.iter().enumerate() {
+        if *word != "tar" {
+            continue;
+        }
+        let Some(flag) = words.get(idx + 1).copied() else {
+            continue;
+        };
+        if flag.starts_with("--create") {
+            return true;
+        }
+        let bare = flag.strip_prefix('-').unwrap_or(flag);
+        if bare.starts_with('c')
+            && bare
+                .bytes()
+                .all(|b| matches!(b, b'c' | b'z' | b'j' | b'J' | b'v' | b'f' | b'p' | b'C'))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn line_has_untrusted_interpolation(text: &str) -> bool {
@@ -253,5 +319,23 @@ mod tests {
             hits.iter()
                 .all(|f| f.rule_id == "CORE_GHA_UNSAFE_TRIGGER_OR_PERMS")
         );
+    }
+
+    #[test]
+    fn catches_unguarded_tar_archive_creation_and_allows_copyfile_disable() {
+        let bad =
+            "on: push\njobs:\n  pkg:\n    steps:\n      - run: cd dist && tar czf app.tar.gz app\n";
+        let good = "on: push\njobs:\n  pkg:\n    steps:\n      - run: cd dist && COPYFILE_DISABLE=1 tar czf app.tar.gz app\n";
+        let file = make_workflow(".github/workflows/release.yml");
+        let disabled = BTreeSet::new();
+
+        let mut bad_hits = Vec::new();
+        scan_gha_workflow(&file, bad, &disabled, &mut bad_hits);
+        assert_eq!(bad_hits.len(), 1);
+        assert_eq!(bad_hits[0].rule_id, "CORE_GHA_TAR_MACOS_METADATA");
+
+        let mut good_hits = Vec::new();
+        scan_gha_workflow(&file, good, &disabled, &mut good_hits);
+        assert!(good_hits.is_empty(), "unexpected hits: {good_hits:?}");
     }
 }

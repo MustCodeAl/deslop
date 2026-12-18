@@ -251,6 +251,19 @@ pub(crate) const PLANTED_FIXTURES: &[PlantedFixture] = &[
             "on: pull_request\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n",
         )],
     },
+    PlantedFixture {
+        id: "core-gha-tar-macos-metadata",
+        lang: Lang::Agnostic,
+        expected_rule: "CORE_GHA_TAR_MACOS_METADATA",
+        bad_files: &[(
+            ".github/workflows/release.yml",
+            "on: push\njobs:\n  pkg:\n    runs-on: macos-latest\n    steps:\n      - run: cd dist && tar czf app.tar.gz app\n",
+        )],
+        good_files: &[(
+            ".github/workflows/release.yml",
+            "on: push\njobs:\n  pkg:\n    runs-on: macos-latest\n    steps:\n      - run: cd dist && COPYFILE_DISABLE=1 tar czf app.tar.gz app\n",
+        )],
+    },
 ];
 
 pub(crate) fn run_receipt_regression_probe() -> SelftestRow {
