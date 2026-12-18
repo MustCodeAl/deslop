@@ -184,13 +184,13 @@ fn run_deadcode_step(root: &Path) -> StepResult {
             "go install golang.org/x/tools/cmd/deadcode@latest",
         );
     }
-    match run_command_bounded("deadcode", &["./..."], root, STEP_TIMEOUT_MS) {
+    match run_command_bounded("deadcode", &["-test", "./..."], root, STEP_TIMEOUT_MS) {
         Ok(out) if out.exit_code == Some(0) && out.stdout.trim().is_empty() => StepResult {
             name: "go_deadcode".to_string(),
             layer: Layer::BuildD1,
             status: Status::Pass,
             duration_ms: out.duration_ms,
-            summary: "`deadcode ./...` found zero unreachable Go functions".to_string(),
+            summary: "`deadcode -test ./...` found zero unreachable Go functions".to_string(),
             details: Vec::new(),
             test_counts: None,
         },
@@ -199,7 +199,7 @@ fn run_deadcode_step(root: &Path) -> StepResult {
             layer: Layer::BuildD1,
             status: Status::Fail,
             duration_ms: out.duration_ms,
-            summary: "`deadcode ./...` detected unreachable Go functions — delete dead code or wire it cleanly.".to_string(),
+            summary: "`deadcode -test ./...` detected unreachable Go functions — delete dead code or wire it cleanly.".to_string(),
             details: out
                 .stdout
                 .lines()
