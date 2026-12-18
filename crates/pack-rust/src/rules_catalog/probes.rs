@@ -206,11 +206,11 @@ pub const RUST_PROBES: &[RuleProbe] = &[
         rule_id: "RUST_UNCACHED_REGEX",
         bad_files: &[(
             "src/main.rs",
-            "fn f(s: &str) -> bool { Regex::new(\"abc\").is_ok() }",
+            "fn compile_bad(pat: &str) -> bool { Regex::new(pat).is_ok() }\nfn run(s: &str) -> bool { compile_bad(s) }\n",
         )],
         good_files: &[(
             "src/main.rs",
-            "fn f() { static RE: OnceLock<Regex> = OnceLock::new(); let _ = &RE; }",
+            "static RE: LazyLock<Vec<Regex>> = LazyLock::new(|| vec![compile_ok(\"abc\")]);\nfn compile_ok(p: &str) -> Regex { Regex::new(p).expect(\"const regex\") }\nfn cached(k: &str) -> Option<Regex> {\n    static CACHE: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));\n    let _g = CACHE.lock();\n    Regex::new(k).ok()\n}\n",
         )],
     },
     RuleProbe {

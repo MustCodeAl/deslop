@@ -158,3 +158,39 @@ mod tests {
     assert_eq!(scan.assumptions.ffi_externs, 0);
     assert_eq!(scan.assumptions.inline_asm, 0);
 }
+
+#[test]
+fn uncached_regex_allows_lazy_helpers_and_local_caches_while_catching_direct_calls() {
+    let clean = r#"
+use std::sync::{LazyLock, Mutex};
+static LIST: LazyLock<Vec<Regex>> = LazyLock::new(|| compile_all(&["a"]));
+fn compile_one(pat: &str) -> Option<Regex> {
+    Regex::new(pat).ok()
+}
+fn compile_all(pats: &[&str]) -> Vec<Regex> {
+    pats.iter().filter_map(|p| compile_one(p)).collect()
+}
+fn with_local_cache(pat: &str) -> Option<Regex> {
+    static CACHE: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+    let _g = CACHE.lock();
+    Regex::new(pat).ok()
+}
+"#;
+    let clean_hits = scan_fixture(&[("src/lib.rs", clean)]).unwrap();
+    assert!(
+        !clean_hits
+            .iter()
+            .any(|f| f.rule_id == "RUST_UNCACHED_REGEX"),
+        "unexpected RUST_UNCACHED_REGEX false positive: {clean_hits:?}"
+    );
+
+    let bad = r#"
+fn helper(pat: &str) -> Option<Regex> { Regex::new(pat).ok() }
+pub fn handle(pat: &str) -> Option<Regex> { helper(pat) }
+"#;
+    let bad_hits = scan_fixture(&[("src/lib.rs", bad)]).unwrap();
+    assert!(
+        bad_hits.iter().any(|f| f.rule_id == "RUST_UNCACHED_REGEX"),
+        "expected RUST_UNCACHED_REGEX on non-lazy helper: {bad_hits:?}"
+    );
+}

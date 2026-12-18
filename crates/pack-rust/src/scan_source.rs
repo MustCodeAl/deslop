@@ -8,6 +8,7 @@ use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
 
 use crate::ast::async_rules::collect_async_findings;
+use crate::ast::regex_cache::collect_uncached_regex_findings;
 use crate::ast::regions::strip_rust_with_parsed_ast;
 use crate::ast::rules::collect_signature_findings;
 use crate::scan_checks::{
@@ -141,6 +142,7 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> PackScan {
             &full_code,
             &mut findings,
         );
+        collect_uncached_regex_findings(file, &raw_lines, &stripped, ast_file, &mut findings);
         ParseMode::Ast
     } else {
         ParseMode::Lexical
@@ -318,7 +320,8 @@ fn scan_resource_and_module_line(
             raw_line,
         ));
     }
-    if code.contains("Regex::new(")
+    if meta.parse_mode == ParseMode::Lexical
+        && code.contains("Regex::new(")
         && !raw_line.contains("OnceLock")
         && !raw_line.contains("LazyLock")
         && !trimmed.starts_with("static ")

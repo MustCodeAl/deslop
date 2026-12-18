@@ -18,10 +18,13 @@ These principles govern every code change, architecture decision, and review in 
 - Trace every data or control edge from producer through storage/transport to consumer—unit tests on isolated pieces do not prove wiring.
 - Missing optional tools must report `DEGRADED` and taint the verification receipt, never silently report `PASS`.
 - Every guardrail, check, and formal property must be proven **Able to fail**: demonstrate it fails loudly on a real broken variant before trusting a pass.
-- In Rust + Go native UI monorepos, enforce package DAG boundaries via nested `.go-arch-lint.yml`, assert Desktop/Mobile build-tag stub parity via unbuild-tagged interface contracts (`var _ PaneContract = (*Pane)(nil)`) + AST tests, keep reactive UI keys strongly typed (struct keys + monotonic revision counters, never `fmt.Sprintf("%d:%d", len(a), len(b))`), and verify SQLite/Postgres schema parity statically in unit tests.
+- In Rust + Go native UI monorepos, enforce package DAG boundaries via nested `.go-arch-lint.yml`, assert Desktop/Mobile build-tag stub parity via unbuild-tagged interface contracts (`var _ PaneContract = (*Pane)(nil)`) + AST tests plus full-module `go vet -tags ios ./...` checks, keep reactive UI keys strongly typed (struct keys + monotonic revision counters, never `fmt.Sprintf("%d:%d", len(a), len(b))`), and verify SQLite/Postgres schema parity statically in unit tests.
+- Never allow background `go func()` callbacks in Go UI stores/sources to mutate reactive signals directly; always marshal UI state writes through `PostUI(...)` and guard the rule with a `go/ast` invariant test.
+- Guardrail scripts that strip `#[cfg(test)]` sections from Rust files must count brace balance and only skip the `#[cfg(test)]` item—never truncate scanning at the first `#[cfg(test)]` line (which blinds production code placed after inline test helpers).
 
 ## 4. Fail-Closed Security and Bounded Resources
-- Database, auth, and config read errors must fail closed (reject or abort instead of falling back to permissive defaults).
+- Database, auth, and config read errors must fail closed (reject or abort instead of falling back to permissive defaults like `open_execution_policy`).
+- Replace UTF-8 byte-index string slicing (`&s[..n]`) in Rust with char-boundary-safe helpers (`floor_char_boundary`, `get`, `chars`, `strip_prefix`), confine workspace paths via deepest-existing-ancestor `canonicalize` / `EvalSymlinks` (including missing target children), and enforce outbound HTTP SSRF checks (blocking loopback/private/metadata IPs on initial connect and every redirect).
 - Persist secrets and config atomically via sibling temp-file write, sync, and rename—never truncate-and-write in place.
 - Bound every subprocess pipe (`wait_with_output` or dual drains), subprocess deadline (`exec.CommandContext` with timeout), HTTP client timeout (`&http.Client{Timeout: ...}`), HTTP body/decompressor read (`io.LimitReader` / `.take(limit)`), and queue depth. Never run synchronous subprocess or network I/O on a UI main thread.
 
