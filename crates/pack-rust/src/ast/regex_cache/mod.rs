@@ -218,3 +218,45 @@ fn is_regex_new_call(func: &Expr) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::regions::strip_rust_with_parsed_ast;
+    use core_contract::types::{FileScope, Lang};
+    use core_scanner::walker::new_scanned_file;
+
+    #[test]
+    fn covers_impl_methods_statics_lazy_methods_and_regex_paths() {
+        let src = r#"
+use std::collections::HashMap;
+use std::sync::{LazyLock, OnceLock};
+static TOP: LazyLock<Regex> = LazyLock::new(|| Regex::new("a").unwrap());
+struct Engine;
+impl Engine {
+    fn bad(&self, pat: &str) -> regex::Regex { regex::Regex::new(pat).unwrap() }
+    fn cached(&self, map: &mut HashMap<String, Regex>, k: String) {
+        static IN_CELL: OnceLock<(&str, Regex)> = OnceLock::new();
+        let _ = IN_CELL.get_or_init(|| ("x", Regex::new("b").unwrap()));
+        let _ = map.entry(k).or_insert_with(|| Regex::new("c").unwrap());
+    }
+    #[cfg(test)]
+    fn test_only(&self) { let _ = Regex::new("d"); }
+}
+pub fn other_new() { let _ = OtherType::new("x"); }
+"#;
+        let parsed = syn::parse_file(src).unwrap();
+        let file = new_scanned_file(
+            "src/lib.rs".to_string(),
+            "src/lib.rs".into(),
+            Lang::Rust,
+            FileScope::Production,
+        );
+        let raw_lines: Vec<&str> = src.lines().collect();
+        let stripped = strip_rust_with_parsed_ast(src, Some(&parsed));
+        let mut findings = Vec::new();
+        collect_uncached_regex_findings(&file, &raw_lines, &stripped, &parsed, &mut findings);
+        let lines: Vec<usize> = findings.iter().map(|f| f.line).collect();
+        assert_eq!(lines, vec![7], "unexpected hits: {findings:?}");
+    }
+}

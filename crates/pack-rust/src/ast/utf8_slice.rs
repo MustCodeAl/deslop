@@ -460,4 +460,26 @@ cfg_if::cfg_if! {
         assert_eq!(hits[0].rule_id, "RUST_UTF8_BYTE_SLICE");
         assert_eq!(hits[0].line, 4);
     }
+
+    #[test]
+    fn covers_impl_trait_closure_constructors_and_test_attrs() {
+        let src = r#"
+struct S;
+impl S { pub fn f(&self, s: &str) -> &str { &s[..2] } }
+trait T { fn d(&self, s: String) -> String { s[1..].to_string() } }
+pub fn misc(xs: &[u8]) {
+    let f = |s: &str| s[..2].to_string();
+    let from_ctor = String::from("abc");
+    let lit = "abcdef";
+    let (a,) = (String::from("hi"),);
+    let not_str = Other::from("xyz");
+    let _ = (&f, &from_ctor[..1], &lit[..2], &a[..1], &not_str[..1], &xs[..1]);
+}
+#[test] fn direct_test(s: &str) { let _ = &s[..2]; }
+#[cfg(test)] impl S { fn t(&self, s: &str) { let _ = &s[..2]; } }
+"#;
+        let hits = run_utf8_ast(src);
+        let lines: Vec<usize> = hits.iter().map(|f| f.line).collect();
+        assert_eq!(lines, vec![3, 4, 6, 11]);
+    }
 }
