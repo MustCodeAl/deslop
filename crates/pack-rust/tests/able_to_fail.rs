@@ -168,12 +168,20 @@ fn compile_one(pat: &str) -> Option<Regex> {
     Regex::new(pat).ok()
 }
 fn compile_all(pats: &[&str]) -> Vec<Regex> {
-    pats.iter().filter_map(|p| compile_one(p)).collect()
+    pats.iter().filter_map(compile_one).collect()
 }
 fn with_local_cache(pat: &str) -> Option<Regex> {
-    static CACHE: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+    static CACHE: LazyLock<Mutex<Vec<Regex>>> = LazyLock::new(|| Mutex::new(Vec::new()));
     let _g = CACHE.lock();
     Regex::new(pat).ok()
+}
+#[cfg(test)]
+mod tests {
+    use super::compile_one;
+    #[test]
+    fn unit_calls_helper() {
+        let _ = compile_one("a");
+    }
 }
 "#;
     let clean_hits = scan_fixture(&[("src/lib.rs", clean)]).unwrap();
@@ -192,5 +200,21 @@ pub fn handle(pat: &str) -> Option<Regex> { helper(pat) }
     assert!(
         bad_hits.iter().any(|f| f.rule_id == "RUST_UNCACHED_REGEX"),
         "expected RUST_UNCACHED_REGEX on non-lazy helper: {bad_hits:?}"
+    );
+
+    let unrelated_lazy_bad = r#"
+use std::sync::{LazyLock, Mutex};
+fn compile_each(pat: &str) -> Option<Regex> {
+    static OTHER: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+    let _g = OTHER.lock();
+    Regex::new(pat).ok()
+}
+"#;
+    let unrelated_hits = scan_fixture(&[("src/lib.rs", unrelated_lazy_bad)]).unwrap();
+    assert!(
+        unrelated_hits
+            .iter()
+            .any(|f| f.rule_id == "RUST_UNCACHED_REGEX"),
+        "expected RUST_UNCACHED_REGEX when local LazyLock is unrelated to Regex: {unrelated_hits:?}"
     );
 }

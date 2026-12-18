@@ -58,6 +58,8 @@ pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
 
     let mut findings = Vec::new();
     let mut pipe_line: Option<(usize, String)> = None;
+    let mut ticker_line: Option<(usize, String)> = None;
+    let has_max_bytes_reader = full_code.contains("http.MaxBytesReader(");
 
     for (idx, line) in stripped.iter().enumerate() {
         let line_no = idx + 1;
@@ -146,13 +148,25 @@ pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
             ));
         }
 
-        if code.contains("io.ReadAll(") && code.contains(".Body") && !code.contains("LimitReader") {
+        if code.contains("io.ReadAll(")
+            && code.contains(".Body")
+            && !code.contains("LimitReader")
+            && !has_max_bytes_reader
+        {
             findings.push(build_go_finding(
                 "GO_UNBOUNDED_HTTP_READ",
                 &file.rel_path,
                 line_no,
                 raw_line,
             ));
+        }
+
+        if code.contains("time.NewTicker(")
+            && !trimmed.starts_with("return ")
+            && !code.contains(".t =")
+            && ticker_line.is_none()
+        {
+            ticker_line = Some((line_no, raw_line.to_string()));
         }
 
         if line.in_for_loop && code.contains("time.After(") {
@@ -207,6 +221,17 @@ pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
     {
         findings.push(build_go_finding(
             "GO_UNREAD_CMD_PIPE",
+            &file.rel_path,
+            line_no,
+            &snip,
+        ));
+    }
+
+    if let Some((line_no, snip)) = ticker_line
+        && !full_code.contains(".Stop()")
+    {
+        findings.push(build_go_finding(
+            "GO_TICKER_NO_STOP",
             &file.rel_path,
             line_no,
             &snip,

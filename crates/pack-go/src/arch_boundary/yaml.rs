@@ -2,10 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum DepScope {
+    #[default]
+    Allowlisted,
+    Any,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct ArchSpec {
     pub(super) workdir: String,
-    pub(super) dep_on_any_vendor: bool,
+    pub(super) dep_on_any_vendor: DepScope,
     pub(super) exclude: Vec<String>,
     pub(super) components: BTreeMap<String, Vec<String>>,
     pub(super) common_components: BTreeSet<String>,
@@ -18,8 +25,8 @@ pub(super) struct ArchSpec {
 pub(super) struct ComponentRule {
     pub(super) may_depend_on: BTreeSet<String>,
     pub(super) can_use: BTreeSet<String>,
-    pub(super) any_project_deps: bool,
-    pub(super) any_vendor_deps: bool,
+    pub(super) project_deps: DepScope,
+    pub(super) vendor_deps: DepScope,
 }
 
 pub(super) fn parse_go_module(mod_raw: &str) -> Option<String> {
@@ -166,7 +173,11 @@ pub(super) fn parse_arch_yaml(raw: &str) -> ArchSpec {
             sub = key.to_string();
             list_target = None;
             if top == "allow" && key == "depOnAnyVendor" {
-                spec.dep_on_any_vendor = val == "true";
+                spec.dep_on_any_vendor = if val == "true" {
+                    DepScope::Any
+                } else {
+                    DepScope::Allowlisted
+                };
             } else if top == "components" && val.contains("in:") {
                 let inner = val.trim_start_matches('{').trim_end_matches('}');
                 if let Some((_, rhs)) = inner.split_once("in:") {
@@ -193,8 +204,20 @@ pub(super) fn parse_arch_yaml(raw: &str) -> ArchSpec {
                     "canUse" if !val.is_empty() => {
                         entry.can_use.extend(parse_inline_list(val));
                     }
-                    "anyProjectDeps" => entry.any_project_deps = val == "true",
-                    "anyVendorDeps" => entry.any_vendor_deps = val == "true",
+                    "anyProjectDeps" => {
+                        entry.project_deps = if val == "true" {
+                            DepScope::Any
+                        } else {
+                            DepScope::Allowlisted
+                        };
+                    }
+                    "anyVendorDeps" => {
+                        entry.vendor_deps = if val == "true" {
+                            DepScope::Any
+                        } else {
+                            DepScope::Allowlisted
+                        };
+                    }
                     _ => {}
                 }
             }

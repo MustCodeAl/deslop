@@ -12,7 +12,7 @@ use std::path::Path;
 use core_contract::types::{FileScope, Finding, Lang, Layer, Severity};
 use core_scanner::walker::{ScannedFile, read_file_text};
 
-use self::yaml::{parse_arch_yaml, parse_go_imports, parse_go_module};
+use self::yaml::{DepScope, parse_arch_yaml, parse_go_imports, parse_go_module};
 
 /// Evaluates Go package imports against `.go-arch-lint.yml` at `root` and any nested
 /// Go module subdirectory discovered in `files` (supporting Rust+Go monorepos).
@@ -158,7 +158,7 @@ fn check_single_go_module_arch(
                     .unwrap_or("")
                     .to_string();
                 let target_pkg = strip_workdir(&rel_pkg, &spec.workdir);
-                let any_proj = rule.is_some_and(|r| r.any_project_deps);
+                let any_proj = rule.is_some_and(|r| r.project_deps == DepScope::Any);
                 if any_proj {
                     continue;
                 }
@@ -182,7 +182,8 @@ fn check_single_go_module_arch(
                     ));
                 }
             } else {
-                let any_vendor = spec.dep_on_any_vendor || rule.is_some_and(|r| r.any_vendor_deps);
+                let any_vendor = spec.dep_on_any_vendor == DepScope::Any
+                    || rule.is_some_and(|r| r.vendor_deps == DepScope::Any);
                 if any_vendor {
                     continue;
                 }

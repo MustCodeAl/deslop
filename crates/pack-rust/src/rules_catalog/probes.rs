@@ -210,7 +210,7 @@ pub const RUST_PROBES: &[RuleProbe] = &[
         )],
         good_files: &[(
             "src/main.rs",
-            "static RE: LazyLock<Vec<Regex>> = LazyLock::new(|| vec![compile_ok(\"abc\")]);\nfn compile_ok(p: &str) -> Regex { Regex::new(p).expect(\"const regex\") }\nfn cached(k: &str) -> Option<Regex> {\n    static CACHE: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));\n    let _g = CACHE.lock();\n    Regex::new(k).ok()\n}\n",
+            "static RE: LazyLock<Vec<Regex>> = LazyLock::new(|| vec![compile_ok(\"abc\")]);\nfn compile_ok(p: &str) -> Regex { Regex::new(p).expect(\"const regex\") }\nfn cached(k: &str) -> Option<Regex> {\n    static CACHE: LazyLock<std::sync::Mutex<Vec<Regex>>> = LazyLock::new(|| std::sync::Mutex::new(Vec::new()));\n    let _g = CACHE.lock();\n    Regex::new(k).ok()\n}\n",
         )],
     },
     RuleProbe {

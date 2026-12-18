@@ -11,7 +11,8 @@ use tree_sitter::{Node, Parser};
 use self::helpers::{
     assigned_to_struct_field, composite_literal_has_field, detect_main_package,
     is_errorf_unwrapped_err, is_unbounded_http_body_arg, node_text, params_look_like_http_handler,
-    return_mentions_ident, returned_directly, short_decl_var_name, subtree_has_sql_concat,
+    return_mentions_ident, returned_directly, short_decl_var_name, stop_receiver_ident,
+    subtree_has_sql_concat,
 };
 use crate::rules_catalog::build_go_finding;
 
@@ -40,17 +41,17 @@ pub(crate) fn scan_go_ast(
         } else {
             PackageKind::Library
         },
-        handler_scope: HandlerScope::Outside,
-        for_loop_depth: 0,
-        pipe_stack: Vec::new(),
-        ticker_stack: Vec::new(),
+        fn_stack: vec![FnScopeState::default()],
         emitted: BTreeSet::new(),
         findings: Vec::new(),
     };
     visitor.visit_node(root);
+    if let Some(top) = visitor.fn_stack.pop() {
+        visitor.flush_fn_state(top);
+    }
     visitor
         .findings
-        .sort_by_key(|f| (f.line, f.rule_id.clone()));
+        .sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.rule_id.cmp(&b.rule_id)));
     Some(visitor.findings)
 }
 
@@ -60,8 +61,9 @@ enum PackageKind {
     Library,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum HandlerScope {
+    #[default]
     Outside,
     InHttpHandler,
 }
@@ -80,12 +82,21 @@ struct PipeState {
     consumed: FlagState,
 }
 
-#[derive(Default)]
-struct TickerState {
-    ticker_line: Option<usize>,
-    ticker_var: Option<String>,
+struct TrackedTicker {
+    line: usize,
+    var_name: Option<String>,
     stopped: FlagState,
     returned: FlagState,
+}
+
+#[derive(Default)]
+struct FnScopeState {
+    handler_scope: HandlerScope,
+    for_loop_depth: usize,
+    saw_max_bytes_reader: FlagState,
+    unbounded_http_read_lines: Vec<usize>,
+    pipe: PipeState,
+    tickers: Vec<TrackedTicker>,
 }
 
 struct GoAstVisitor<'src> {
@@ -93,10 +104,7 @@ struct GoAstVisitor<'src> {
     bytes: &'src [u8],
     raw_lines: &'src [&'src str],
     pkg_kind: PackageKind,
-    handler_scope: HandlerScope,
-    for_loop_depth: usize,
-    pipe_stack: Vec<PipeState>,
-    ticker_stack: Vec<TickerState>,
+    fn_stack: Vec<FnScopeState>,
     emitted: BTreeSet<(&'static str, usize)>,
     findings: Vec<Finding>,
 }
@@ -124,66 +132,71 @@ impl GoAstVisitor<'_> {
         }
     }
 
+    fn current_fn(&mut self) -> Option<&mut FnScopeState> {
+        self.fn_stack.last_mut()
+    }
+
     fn visit_node(&mut self, node: Node<'_>) {
         match node.kind() {
             "function_declaration" | "method_declaration" => {
-                let prev_handler = self.handler_scope;
-                let prev_loop = self.for_loop_depth;
-                self.handler_scope = if params_look_like_http_handler(node, self.bytes) {
+                let handler_scope = if params_look_like_http_handler(node, self.bytes) {
                     HandlerScope::InHttpHandler
                 } else {
                     HandlerScope::Outside
                 };
-                self.for_loop_depth = 0;
-                self.pipe_stack.push(PipeState::default());
-                self.ticker_stack.push(TickerState::default());
+                self.fn_stack.push(FnScopeState {
+                    handler_scope,
+                    ..FnScopeState::default()
+                });
                 self.visit_children(node);
-                if let Some(state) = self.pipe_stack.pop() {
-                    self.flush_pipe_state(state);
+                if let Some(state) = self.fn_stack.pop() {
+                    self.flush_fn_state(state);
                 }
-                if let Some(tstate) = self.ticker_stack.pop() {
-                    self.flush_ticker_state(tstate);
-                }
-                self.for_loop_depth = prev_loop;
-                self.handler_scope = prev_handler;
                 return;
             }
             "func_literal" => {
-                let prev_handler = self.handler_scope;
-                let prev_loop = self.for_loop_depth;
-                if params_look_like_http_handler(node, self.bytes) {
-                    self.handler_scope = HandlerScope::InHttpHandler;
-                }
-                self.for_loop_depth = 0;
-                self.pipe_stack.push(PipeState::default());
-                self.ticker_stack.push(TickerState::default());
+                let inherited = self
+                    .fn_stack
+                    .last()
+                    .map_or(HandlerScope::Outside, |f| f.handler_scope);
+                let handler_scope = if params_look_like_http_handler(node, self.bytes) {
+                    HandlerScope::InHttpHandler
+                } else {
+                    inherited
+                };
+                self.fn_stack.push(FnScopeState {
+                    handler_scope,
+                    ..FnScopeState::default()
+                });
                 self.visit_children(node);
-                if let Some(state) = self.pipe_stack.pop() {
-                    self.flush_pipe_state(state);
+                if let Some(state) = self.fn_stack.pop() {
+                    self.flush_fn_state(state);
                 }
-                if let Some(tstate) = self.ticker_stack.pop() {
-                    self.flush_ticker_state(tstate);
-                }
-                self.for_loop_depth = prev_loop;
-                self.handler_scope = prev_handler;
                 return;
             }
             "return_statement" => {
-                if let Some(tstate) = self.ticker_stack.last_mut()
-                    && let Some(ref var) = tstate.ticker_var
-                    && return_mentions_ident(node, self.bytes, var)
-                {
-                    tstate.returned = FlagState::Yes;
+                if let Some(frame) = self.fn_stack.last_mut() {
+                    for ticker in &mut frame.tickers {
+                        if let Some(ref var) = ticker.var_name
+                            && return_mentions_ident(node, self.bytes, var)
+                        {
+                            ticker.returned = FlagState::Yes;
+                        }
+                    }
                 }
             }
             "for_statement" => {
-                self.for_loop_depth += 1;
+                if let Some(frame) = self.current_fn() {
+                    frame.for_loop_depth += 1;
+                }
                 self.visit_children(node);
-                self.for_loop_depth -= 1;
+                if let Some(frame) = self.current_fn() {
+                    frame.for_loop_depth = frame.for_loop_depth.saturating_sub(1);
+                }
                 return;
             }
             "defer_statement" => {
-                if self.for_loop_depth > 0 {
+                if self.fn_stack.last().is_some_and(|f| f.for_loop_depth > 0) {
                     self.emit("GO_DEFER_IN_LOOP", node);
                 }
             }
@@ -213,21 +226,22 @@ impl GoAstVisitor<'_> {
         }
     }
 
-    fn flush_pipe_state(&mut self, state: PipeState) {
-        if let Some(line_no) = state.pipe_line
-            && state.started == FlagState::Yes
-            && state.consumed == FlagState::No
+    fn flush_fn_state(&mut self, state: FnScopeState) {
+        if let Some(line_no) = state.pipe.pipe_line
+            && state.pipe.started == FlagState::Yes
+            && state.pipe.consumed == FlagState::No
         {
             self.emit_at_line("GO_UNREAD_CMD_PIPE", line_no);
         }
-    }
-
-    fn flush_ticker_state(&mut self, state: TickerState) {
-        if let Some(line_no) = state.ticker_line
-            && state.stopped == FlagState::No
-            && state.returned == FlagState::No
-        {
-            self.emit_at_line("GO_TICKER_NO_STOP", line_no);
+        for ticker in state.tickers {
+            if ticker.stopped == FlagState::No && ticker.returned == FlagState::No {
+                self.emit_at_line("GO_TICKER_NO_STOP", ticker.line);
+            }
+        }
+        if state.saw_max_bytes_reader == FlagState::No {
+            for line_no in state.unbounded_http_read_lines {
+                self.emit_at_line("GO_UNBOUNDED_HTTP_READ", line_no);
+            }
         }
     }
 
@@ -261,6 +275,11 @@ impl GoAstVisitor<'_> {
             return;
         };
         let func_text = node_text(func, self.bytes);
+        let in_http_handler = self
+            .fn_stack
+            .last()
+            .is_some_and(|f| f.handler_scope == HandlerScope::InHttpHandler);
+        let in_for_loop = self.fn_stack.last().is_some_and(|f| f.for_loop_depth > 0);
 
         if func.kind() == "identifier" {
             if self.pkg_kind == PackageKind::Library && func_text == "panic" {
@@ -274,7 +293,7 @@ impl GoAstVisitor<'_> {
             }
         }
 
-        if self.handler_scope == HandlerScope::InHttpHandler && func_text == "context.Background" {
+        if in_http_handler && func_text == "context.Background" {
             self.emit("GO_BG_CONTEXT_IN_HANDLER", node);
         }
 
@@ -286,7 +305,7 @@ impl GoAstVisitor<'_> {
             self.emit("GO_UNBOUNDED_EXEC_COMMAND", node);
         }
 
-        if self.for_loop_depth > 0 && func_text == "time.After" {
+        if in_for_loop && func_text == "time.After" {
             self.emit("GO_TIME_AFTER_IN_LOOP", node);
         }
 
@@ -307,12 +326,19 @@ impl GoAstVisitor<'_> {
             self.emit("GO_ERRORF_NO_WRAP", node);
         }
 
+        let call_line = node.start_position().row + 1;
+        if func_text == "http.MaxBytesReader"
+            && let Some(frame) = self.current_fn()
+        {
+            frame.saw_max_bytes_reader = FlagState::Yes;
+        }
         if func_text == "io.ReadAll"
             && node
                 .child_by_field_name("arguments")
                 .is_some_and(|args| is_unbounded_http_body_arg(args, self.bytes))
+            && let Some(frame) = self.current_fn()
         {
-            self.emit("GO_UNBOUNDED_HTTP_READ", node);
+            frame.unbounded_http_read_lines.push(call_line);
         }
 
         let field_name = if func.kind() == "selector_expression" {
@@ -334,32 +360,68 @@ impl GoAstVisitor<'_> {
             self.emit("GO_SQL_STRING_CONCAT", node);
         }
 
-        let call_line = node.start_position().row + 1;
-        if let Some(state) = self.pipe_stack.last_mut() {
-            if matches!(field_name, Some("StdoutPipe" | "StderrPipe")) && state.pipe_line.is_none()
+        self.track_pipe_call(func_text, field_name, call_line);
+        self.track_ticker_call(node, func, func_text, field_name, call_line);
+    }
+
+    fn track_pipe_call(&mut self, func_text: &str, field_name: Option<&str>, call_line: usize) {
+        if let Some(frame) = self.current_fn() {
+            if matches!(field_name, Some("StdoutPipe" | "StderrPipe"))
+                && frame.pipe.pipe_line.is_none()
             {
-                state.pipe_line = Some(call_line);
+                frame.pipe.pipe_line = Some(call_line);
             }
             if field_name == Some("Start") {
-                state.started = FlagState::Yes;
-            }
-            if matches!(func_text, "io.ReadAll" | "io.Copy" | "bufio.NewScanner")
-                || matches!(field_name, Some("Read" | "Output" | "CombinedOutput"))
-            {
-                state.consumed = FlagState::Yes;
+                frame.pipe.started = FlagState::Yes;
             }
         }
-        if let Some(tstate) = self.ticker_stack.last_mut() {
-            if func_text == "time.NewTicker"
-                && tstate.ticker_line.is_none()
-                && !assigned_to_struct_field(node)
-                && !returned_directly(node)
-            {
-                tstate.ticker_line = Some(call_line);
-                tstate.ticker_var = short_decl_var_name(node, self.bytes);
+        if matches!(func_text, "io.ReadAll" | "io.Copy" | "bufio.NewScanner")
+            || matches!(field_name, Some("Read" | "Output" | "CombinedOutput"))
+        {
+            for frame in self.fn_stack.iter_mut().rev() {
+                frame.pipe.consumed = FlagState::Yes;
             }
-            if field_name == Some("Stop") {
-                tstate.stopped = FlagState::Yes;
+        }
+    }
+
+    fn track_ticker_call(
+        &mut self,
+        node: Node<'_>,
+        func: Node<'_>,
+        func_text: &str,
+        field_name: Option<&str>,
+        call_line: usize,
+    ) {
+        if func_text == "time.NewTicker"
+            && !assigned_to_struct_field(node)
+            && !returned_directly(node)
+            && !node
+                .parent()
+                .is_some_and(|p| p.kind() == "selector_expression")
+        {
+            let var_name = short_decl_var_name(node, self.bytes);
+            if let Some(frame) = self.current_fn() {
+                frame.tickers.push(TrackedTicker {
+                    line: call_line,
+                    var_name,
+                    stopped: FlagState::No,
+                    returned: FlagState::No,
+                });
+            }
+        }
+        if field_name == Some("Stop")
+            && let Some(recv_name) = stop_receiver_ident(func, self.bytes)
+        {
+            for frame in self.fn_stack.iter_mut().rev() {
+                if let Some(ticker) = frame
+                    .tickers
+                    .iter_mut()
+                    .rev()
+                    .find(|t| t.var_name.as_deref() == Some(recv_name))
+                {
+                    ticker.stopped = FlagState::Yes;
+                    break;
+                }
             }
         }
     }

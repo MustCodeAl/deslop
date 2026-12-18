@@ -116,6 +116,18 @@ pub(super) fn short_decl_var_name(call: Node<'_>, bytes: &[u8]) -> Option<String
     }
 }
 
+pub(super) fn stop_receiver_ident<'src>(func: Node<'_>, bytes: &'src [u8]) -> Option<&'src str> {
+    if func.kind() != "selector_expression" {
+        return None;
+    }
+    let operand = func.child_by_field_name("operand")?;
+    if operand.kind() == "identifier" {
+        Some(node_text(operand, bytes))
+    } else {
+        None
+    }
+}
+
 pub(super) fn return_mentions_ident(ret: Node<'_>, bytes: &[u8], name: &str) -> bool {
     if ret.kind() == "identifier" && node_text(ret, bytes) == name {
         return true;

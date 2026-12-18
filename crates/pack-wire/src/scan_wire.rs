@@ -74,7 +74,6 @@ pub fn scan_wire_contracts(files: &[ScannedFile], config: &RepoConfig) -> Vec<Fi
             Lang::Go => {
                 if !config.wire_client_dirs.is_empty()
                     && !in_allowed_dir(&file.rel_path, &config.wire_client_dirs)
-                    && file.rel_path.starts_with("ui/")
                 {
                     check_go_raw_api_calls(file, raw, &mut findings);
                 }

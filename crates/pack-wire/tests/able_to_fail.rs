@@ -63,3 +63,22 @@ fn all_4_wire_rules_prove_able_to_fail_and_pass_clean() {
         );
     }
 }
+
+#[test]
+fn wire_catches_go_raw_api_calls_outside_ui_directory() {
+    let hits = scan_wire_fixture(&[
+        ("deslop.toml", "wire_client_dirs = [\"internal/rpc\"]\n"),
+        (
+            "desktop/client_view.go",
+            "package desktop\nimport \"net/http\"\nfunc Load() { _, _ = http.Get(\"/api/v1/tasks\") }\n",
+        ),
+        (
+            "internal/rpc/client.go",
+            "package rpc\nimport \"net/http\"\nfunc Load() { _, _ = http.Get(\"/api/v1/tasks\") }\n",
+        ),
+    ])
+    .unwrap();
+    assert_eq!(hits.len(), 1, "hits: {hits:?}");
+    assert_eq!(hits[0].rule_id, "WIRE_RAW_RPC_CALL");
+    assert_eq!(hits[0].file, "desktop/client_view.go");
+}

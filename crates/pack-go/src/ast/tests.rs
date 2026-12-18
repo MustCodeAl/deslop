@@ -177,3 +177,50 @@ fn ast_falls_back_to_lexical_when_go_syntax_is_invalid() {
     let raw_lines: Vec<&str> = broken.lines().collect();
     assert!(scan_go_ast(&file, broken, &raw_lines).is_none());
 }
+
+#[test]
+fn ast_handles_defer_closure_ticker_stop_unrelated_stop_and_max_bytes_reader() {
+    let src = "\
+package netops
+import (
+    \"io\"
+    \"net/http\"
+    \"os/exec\"
+    \"time\"
+)
+func DeferredClosureTicker(other interface{ Stop() }) {
+    ticker := time.NewTicker(time.Second)
+    defer func() {
+        ticker.Stop()
+    }()
+    other.Stop()
+}
+func UnrelatedStopLeavesTickerLeaked(other interface{ Stop() }, sink func(*time.Ticker)) {
+    leaked := time.NewTicker(time.Second)
+    other.Stop()
+    sink(leaked)
+}
+func BoundedBodyHandler(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+    r.Body = http.MaxBytesReader(w, r.Body, 4096)
+    return io.ReadAll(r.Body)
+}
+func AsyncPipeDrain(cmd *exec.Cmd, dst io.Writer, handleErr func(error)) error {
+    pipe, err := cmd.StdoutPipe()
+    if err != nil {
+        return err
+    }
+    if err := cmd.Start(); err != nil {
+        return err
+    }
+    go func() {
+        if _, err := io.Copy(dst, pipe); err != nil {
+            handleErr(err)
+        }
+    }()
+    return nil
+}
+";
+    let hits = scan_go_src("pkg/netops/clean_cases.go", src);
+    let pairs: Vec<(&str, usize)> = hits.iter().map(|f| (f.rule_id.as_str(), f.line)).collect();
+    assert_eq!(pairs, vec![("GO_TICKER_NO_STOP", 16)]);
+}
