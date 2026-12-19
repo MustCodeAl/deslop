@@ -7,6 +7,7 @@ pub mod doctor_init;
 pub mod rules_catalog;
 pub mod scan_source;
 pub mod strip;
+pub mod tla;
 
 use std::collections::BTreeMap;
 use std::fs;

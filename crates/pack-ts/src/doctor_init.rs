@@ -24,6 +24,22 @@ pub fn probe_ts_environment(root: &Path) -> Vec<DoctorCheck> {
             }
         }
     });
+    if crate::tla::repo_has_tla_specs(root) {
+        checks.push(match crate::tla::resolve_tla_binary(root, root) {
+            Some((_bin, obs)) => DoctorCheck {
+                name: "tla".to_string(),
+                level: ProbeLevel::Healthy,
+                observation: obs,
+                action: String::new(),
+            },
+            None => DoctorCheck {
+                name: "tla".to_string(),
+                level: ProbeLevel::Degraded,
+                observation: "not installed".to_string(),
+                action: "Install optional TypeScript model checker `tla` via `bun add -d tla` (or `npm install -D tla`).".to_string(),
+            },
+        });
+    }
     checks
 }
 

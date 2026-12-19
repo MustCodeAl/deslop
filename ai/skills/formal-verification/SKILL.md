@@ -20,3 +20,10 @@ A model or invariant check that you have never seen fail proves nothing. Apply t
 
 - **Ideal targets**: `unsafe` pointer/FFI boundaries, fixed-width arithmetic overflow/shift invariants, zero-copy codecs/parsers, and finite state machines (when present, `deslop gate --phase pre-pr` runs `cargo kani --workspace` as `rust_kani` at tier `D2`).
 - **Poor fit**: String/AST/filesystem-heavy application crates — prefer fast unit/integration tests plus `cargo mutants` over symbolic SMT proof harnesses.
+
+## When to use TLA-ts (`*.tla.ts` / `*.tla`)
+
+- **Ideal targets**: TypeScript/JavaScript state machines, reducers, retry/replay queues, locking/consensus protocols, and async workflow invariants.
+- **Convention**: Name separate models `[name].tla.ts`, pair classic `*.tla` modules with a sibling `*.cfg`, or list existing TS files explicitly via `ts_tla_specs = ["src/counter.ts"]` in `deslop.toml`.
+- **Gate integration**: When specs exist, `deslop gate --phase pre-pr` runs local/global `tla` (never `npx --yes` downloads) over discovered and configured specs as `ts_tla` at tier `D2`; install via `bun add -d tla` (or `npm install -D tla`).
+- **Able to fail**: Deliberately break a guard or state transition, confirm `tla` prints the counterexample trace and exits non-zero, then revert before committing.

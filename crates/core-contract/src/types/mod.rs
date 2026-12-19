@@ -254,6 +254,8 @@ pub struct RepoConfig {
     pub rust_feature_selection: RustFeatureSelection,
     /// Optional strictly lower-triangular TypeScript directory layer order (e.g. `["domain", "app", "ui"]`).
     pub ts_layer_order: Vec<String>,
+    /// Optional TypeScript/TLA+ spec paths checked by `tla-ts` on `pre-pr` (in addition to auto-discovered `*.tla.ts` and `*.tla`+`.cfg`).
+    pub ts_tla_specs: Vec<String>,
     /// Optional project-specific declarative rules from `[[custom_rules]]`.
     pub custom_rules: Vec<CustomRule>,
 }
@@ -283,6 +285,7 @@ impl Default for RepoConfig {
             wire_client_dirs: Vec::new(),
             rust_feature_selection: RustFeatureSelection::Default,
             ts_layer_order: Vec::new(),
+            ts_tla_specs: Vec::new(),
             custom_rules: Vec::new(),
         }
     }

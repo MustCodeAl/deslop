@@ -1,8 +1,8 @@
-//! Post-build D1 TypeScript checks (`tsc --noEmit`, `oxlint`/`biome`/`eslint`, `knip`) across root and nested monorepo projects.
+//! Post-build D1 TypeScript checks (`tsc --noEmit`, `oxlint`/`biome`/`eslint`, `knip`) and target-triggered `pre-pr` D2 `ts_tla` across root and nested monorepo projects.
 
 use std::path::{Path, PathBuf};
 
-use core_contract::types::{Status, StepResult};
+use core_contract::types::{Phase, Status, StepResult};
 use core_io::probe_tool;
 use core_runner::pack::{FailFastMode, GateContext, missing_tool_step};
 use core_runner::step_exec::{qualify_step_name, run_bounded_step, should_skip_step};
@@ -49,6 +49,20 @@ pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
             steps.push(res);
             if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
                 return steps;
+            }
+        }
+
+        let tla_name = qualify_step_name("ts_tla", sub);
+        if ctx.phase == Phase::PrePr && !should_skip_step(ctx.skip_steps, "ts_tla", &tla_name) {
+            let specs = crate::tla::discover_tla_specs(target_root, &ctx.config.ts_tla_specs);
+            if !specs.is_empty() {
+                let mut res = crate::tla::run_tla_step(ctx.root, target_root, &specs);
+                res.name = tla_name;
+                let failed = res.status == Status::Fail;
+                steps.push(res);
+                if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
+                    return steps;
+                }
             }
         }
     }

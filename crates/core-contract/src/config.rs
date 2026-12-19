@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::custom_rule::{RawCustomRule, parse_custom_rules};
 use crate::types::{DefaultFeaturesMode, Lang, RepoConfig, RustFeatureSelection};
 
-const ALLOWED_KEYS: &str = "languages, max_prod_file_lines, max_prod_file_lines_by_lang, layer_order, crate_order, ts_layer_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features, custom_rules";
+const ALLOWED_KEYS: &str = "languages, max_prod_file_lines, max_prod_file_lines_by_lang, layer_order, crate_order, ts_layer_order, ts_tla_specs, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features, custom_rules";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -20,6 +20,7 @@ struct RawRepoConfig {
     layer_order: Vec<String>,
     crate_order: Vec<String>,
     ts_layer_order: Vec<String>,
+    ts_tla_specs: Vec<String>,
     exclude_dirs: Vec<String>,
     disabled_rules: Vec<String>,
     wire_dto_types: Vec<String>,
@@ -64,6 +65,7 @@ pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
     cfg.layer_order = std::mem::take(&mut parsed.layer_order);
     cfg.crate_order = std::mem::take(&mut parsed.crate_order);
     cfg.ts_layer_order = std::mem::take(&mut parsed.ts_layer_order);
+    cfg.ts_tla_specs = std::mem::take(&mut parsed.ts_tla_specs);
     cfg.exclude_dirs = std::mem::take(&mut parsed.exclude_dirs);
     cfg.disabled_rules = std::mem::take(&mut parsed.disabled_rules);
     cfg.wire_dto_types = std::mem::take(&mut parsed.wire_dto_types);
@@ -160,6 +162,7 @@ layer_order = [
   "cli",
 ]
 ts_layer_order = ["domain", "app", "ui"]
+ts_tla_specs = ["src/counter.ts"]
 exclude_dirs = ["fixtures"]
 disabled_rules = []
 "#,
@@ -169,6 +172,7 @@ disabled_rules = []
         assert_eq!(cfg.max_prod_file_lines, 500);
         assert_eq!(cfg.layer_order, vec!["core", "pack", "cli"]);
         assert_eq!(cfg.ts_layer_order, vec!["domain", "app", "ui"]);
+        assert_eq!(cfg.ts_tla_specs, vec!["src/counter.ts"]);
         assert_eq!(cfg.exclude_dirs, vec!["fixtures"]);
 
         let poly = parse_repo_config(
