@@ -276,5 +276,33 @@ fix = "Route queries through typed `db::queries::*` wrappers instead."
         )
         .unwrap_err();
         assert!(bad.contains("summary"), "got: {bad}");
+
+        let multi = parse_repo_config(
+            r#"
+[[custom_rules]]
+id = "PROJ_OPEN_WORLD"
+severity = "error"
+forbid_any = ["\"alpha\"", "\"beta\""]
+exclude_globs = ["src/seed.rs", "src/vocab/**"]
+summary = "Disallows hardcoded identity literals outside seed tables."
+why = "Hardcoded persona or host names break open-world extensibility."
+fix = "Route behavior through capabilities or live catalog configuration."
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            multi.custom_rules[0].forbid_patterns,
+            vec!["\"alpha\"", "\"beta\""]
+        );
+        assert_eq!(
+            multi.custom_rules[0].exclude_globs,
+            vec!["src/seed.rs", "src/vocab/**"]
+        );
+
+        let empty_pat = parse_repo_config(
+            "[[custom_rules]]\nid = \"PROJ_EMPTY\"\nforbid_any = [\"\"]\nsummary = \"valid summary text here\"\nwhy = \"valid technical explanation here\"\nfix = \"valid technical fix here\"\n",
+        )
+        .unwrap_err();
+        assert!(empty_pat.contains("forbid_any"), "got: {empty_pat}");
     }
 }

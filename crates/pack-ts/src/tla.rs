@@ -140,20 +140,15 @@ pub fn repo_has_tla_specs(root: &Path) -> bool {
     let discovered = WorkspaceRoots::discover_on_disk(root);
     let ts_roots = discovered.ts_roots();
     if ts_roots.is_empty() {
-        return !discover_tla_specs(root, root, "", &cfg, TargetLayout::SingleTarget).is_empty();
+        return !discover_tla_specs(root, root, "", &cfg, TargetLayout::MultiTarget).is_empty();
     }
-    let layout = if ts_roots.len() == 1 {
-        TargetLayout::SingleTarget
-    } else {
-        TargetLayout::MultiTarget
-    };
     ts_roots.iter().any(|sub| {
         let target_root = if sub.is_empty() {
             root.to_path_buf()
         } else {
             root.join(sub)
         };
-        !discover_tla_specs(root, &target_root, sub, &cfg, layout).is_empty()
+        !discover_tla_specs(root, &target_root, sub, &cfg, TargetLayout::MultiTarget).is_empty()
     })
 }
 
@@ -317,9 +312,7 @@ fn exclude_dirs_for_target(exclude_dirs: &[String], sub: &str) -> Vec<String> {
         }
         if !trimmed.contains('/') {
             out.push(trimmed.to_string());
-        } else if let Some(rest) = trimmed.strip_prefix(&prefix)
-            && !rest.is_empty()
-        {
+        } else if let Some(rest) = trimmed.strip_prefix(&prefix) {
             out.push(rest.to_string());
         }
     }

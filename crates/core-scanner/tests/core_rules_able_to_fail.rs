@@ -164,3 +164,76 @@ fix = "Move queries into src/db/ and invoke typed repository helpers."
     assert_eq!(out.findings[0].rule_id, "PROJ_NO_RAW_SQL");
     assert_eq!(out.findings[0].file, "src/handler.rs");
 }
+
+#[test]
+fn custom_rules_support_forbid_any_and_multiple_exclude_globs() {
+    use core_contract::config::load_repo_config;
+
+    let id = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("deslop-custom-multi-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src/seed")).unwrap();
+    fs::write(
+        dir.join("deslop.toml"),
+        r#"
+[[custom_rules]]
+id = "PROJ_NO_HARDCODED_ID"
+severity = "error"
+forbid_any = ["\"ayuta\"", "\"scholar\""]
+exclude_globs = ["src/seed/**", "src/aliases.rs"]
+summary = "Disallows hardcoded identity literals outside seed tables."
+why = "Branching on entity names blocks user-defined roles and decks."
+fix = "Use capability flags or declarative settings instead of IDs."
+"#,
+    )
+    .unwrap();
+    let cfg = load_repo_config(&dir).unwrap();
+
+    let bad_path = dir.join("src/dispatch.rs");
+    fs::write(
+        &bad_path,
+        "fn pick() { let who = \"scholar\"; let _ = who; }\n",
+    )
+    .unwrap();
+    let seed_path = dir.join("src/seed/defaults.rs");
+    fs::write(
+        &seed_path,
+        "fn seed() { let who = \"ayuta\"; let _ = who; }\n",
+    )
+    .unwrap();
+    let alias_path = dir.join("src/aliases.rs");
+    fs::write(
+        &alias_path,
+        "fn alias() { let who = \"scholar\"; let _ = who; }\n",
+    )
+    .unwrap();
+
+    let out = scan_core(
+        &dir,
+        &[
+            new_scanned_file(
+                "src/dispatch.rs".into(),
+                bad_path,
+                Lang::Rust,
+                FileScope::Production,
+            ),
+            new_scanned_file(
+                "src/seed/defaults.rs".into(),
+                seed_path,
+                Lang::Rust,
+                FileScope::Production,
+            ),
+            new_scanned_file(
+                "src/aliases.rs".into(),
+                alias_path,
+                Lang::Rust,
+                FileScope::Production,
+            ),
+        ],
+        &cfg,
+    );
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(out.findings.len(), 1, "findings: {:?}", out.findings);
+    assert_eq!(out.findings[0].rule_id, "PROJ_NO_HARDCODED_ID");
+    assert_eq!(out.findings[0].file, "src/dispatch.rs");
+}

@@ -56,3 +56,10 @@ These principles govern every code change, architecture decision, and review in 
 ## 9. Dependencies by Evidence
 - Adopt external crates only when benchmarked performance, spec-compliant parsing, or correctness wins outweigh build cost—never out of habit and never as a zero-dependency dogma that produces brittle hand-rolled parsers.
 - Audit every dependency for permissive licensing and advisories (`cargo-deny`), keep heavy parsers isolated in leaf `pack-*` crates away from low fan-in cores, and keep workspace source `unsafe_code = "forbid"`.
+
+## 10. Open-World Data Over Closed Identity
+- Before introducing any string literal, `match`/`switch` arm, fallback default, or UI tab/chip list, pass the **3-Question Open-World Gate**:
+  1. **Capability, not identity**: Does dispatch, authorization, or UI mounting branch on *who* an entity is (`id == "scholar"`, `id == "ops-gateway"`, `node == "amd"`) instead of *what capability or config* it carries (`opt_in_tools`, `access_level`, `inspector`)? Seed defaults belong in one declarative blueprint table; runtime code must stay identity-blind.
+  2. **Live catalog, not closed preset**: Could a user create a new category, model provider, node name, or agent handle tomorrow? Derive filter chips, form options, and default pickers dynamically from live persisted or discovered catalogs, and respect explicit user un-equip/empty overrides (`"none"` / `[]`) instead of letting seed presets re-impose defaults.
+  3. **Equipable widget library, not hard-bound view**: Package domain-specialized UI panels (special-ops decks, inspectors, quick actions) as an open widget catalog keyed by capability spec ID + user-configurable settings binding, never hard-wired to a single entity name.
+- Encode this gate statically in `deslop.toml` `[[custom_rules]]` (`forbid_any` + `exclude_globs`) and AST invariant tests banning domain identity literals outside the single seed/vocabulary module.

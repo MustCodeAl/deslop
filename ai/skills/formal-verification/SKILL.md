@@ -24,6 +24,6 @@ A model or invariant check that you have never seen fail proves nothing. Apply t
 ## When to use TLA-ts (`*.tla.ts` / `*.tla`)
 
 - **Ideal targets**: TypeScript/JavaScript state machines, reducers, retry/replay queues, locking/consensus protocols, and async workflow invariants.
-- **Convention**: Name separate models `[name].tla.ts`, pair classic `*.tla` modules with a sibling `*.cfg`, or list existing TS files explicitly via `ts_tla_specs = ["src/counter.ts"]` in `deslop.toml`.
-- **Gate integration**: When specs exist, `deslop gate --phase pre-pr` runs local/global `tla` (never `npx --yes` downloads) over discovered and configured specs as `ts_tla` at tier `D2`; install via `bun add -d tla` (or `npm install -D tla`).
+- **Convention**: Name separate models `[name].tla.ts` (also `.tla.tsx`, `.tla.mts`, `.tla.js`, `.tla.mjs`), pair classic `*.tla` modules with a sibling `*.cfg`, or list existing files via workspace-relative `ts_tla_specs = ["web/src/counter.ts"]` in `deslop.toml` (honors `exclude_dirs`, and fails loudly if any configured path is missing or invalid).
+- **Gate integration**: When specs exist, `deslop gate --phase pre-pr` resolves local/hoisted/global `tla` (never `npx --yes` downloads), records its version in receipt provenance, and runs it as `ts_tla` (or `ts_tla(<pkg>)` in monorepos) at tier `D2`; install via `bun add -d tla` (or `npm install -D tla`).
 - **Able to fail**: Deliberately break a guard or state transition, confirm `tla` prints the counterexample trace and exits non-zero, then revert before committing.

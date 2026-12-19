@@ -300,3 +300,118 @@ fn mock_tla_binary_passes_fails_loudly_and_handles_monorepo_doctor_and_provenanc
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn covers_single_vs_multi_target_fallback_whitespace_specs_and_exclude_sub_rules() {
+    let dir = fresh_temp_dir("edge");
+    let _ = fs::remove_dir_all(&dir);
+    let web = dir.join("web");
+    let api = dir.join("api");
+    fs::create_dir_all(web.join("src")).unwrap();
+    fs::create_dir_all(web.join("fixtures")).unwrap();
+    fs::create_dir_all(web.join("vendor_specs")).unwrap();
+    fs::create_dir_all(api.join("src")).unwrap();
+    fs::write(web.join("package.json"), "{\"name\":\"web\"}\n").unwrap();
+    fs::write(web.join("src/counter.ts"), "export let n = 0;\n").unwrap();
+    fs::write(web.join("fixtures/a.tla.ts"), "export const a = 1;\n").unwrap();
+    fs::write(web.join("vendor_specs/b.tla.ts"), "export const b = 1;\n").unwrap();
+    fs::write(dir.join("deslop.toml"), "ts_tla_specs = [\"   \"]\n").unwrap();
+    let _ = fs::remove_file(web.join("fixtures/a.tla.ts"));
+    let _ = fs::remove_file(web.join("vendor_specs/b.tla.ts"));
+    assert!(!repo_has_tla_specs(&dir));
+
+    fs::write(web.join("fixtures/a.tla.ts"), "export const a = 1;\n").unwrap();
+    fs::write(web.join("vendor_specs/b.tla.ts"), "export const b = 1;\n").unwrap();
+
+    let cfg = RepoConfig {
+        exclude_dirs: vec![
+            String::new(),
+            "vendor_specs".to_string(),
+            "web/fixtures/".to_string(),
+            "api/other".to_string(),
+        ],
+        ts_tla_specs: vec!["src/counter.ts".to_string()],
+        ..RepoConfig::default()
+    };
+    assert_eq!(
+        discover_tla_specs(&dir, &web, "web", &cfg, TargetLayout::SingleTarget),
+        vec!["src/counter.ts".to_string()]
+    );
+    assert!(discover_tla_specs(&dir, &web, "web", &cfg, TargetLayout::MultiTarget).is_empty());
+
+    let single_part = partition_configured_tla_specs(
+        &dir,
+        &[("web".to_string(), web.clone())],
+        &cfg.ts_tla_specs,
+    );
+    assert!(single_part.missing_or_invalid.is_empty());
+    assert!(single_part.unowned_root_specs.is_empty());
+
+    fs::write(api.join("package.json"), "{\"name\":\"api\"}\n").unwrap();
+    let multi_part = partition_configured_tla_specs(
+        &dir,
+        &[("web".to_string(), web), ("api".to_string(), api)],
+        &cfg.ts_tla_specs,
+    );
+    assert_eq!(
+        multi_part.missing_or_invalid,
+        vec!["src/counter.ts".to_string()]
+    );
+
+    // Repo with no package.json still detects standalone auto-discovered specs.
+    let solo = fresh_temp_dir("solo");
+    let _ = fs::remove_dir_all(&solo);
+    fs::create_dir_all(solo.join("specs")).unwrap();
+    fs::write(solo.join("specs/m.tla.ts"), "export const ok = true;\n").unwrap();
+    assert!(repo_has_tla_specs(&solo));
+    let _ = fs::remove_dir_all(&solo);
+
+    // Repo with sub-package auto-discovered spec (no ts_tla_specs) is detected by repo_has_tla_specs.
+    assert!(repo_has_tla_specs(&dir));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn resolves_local_subpackage_bin_before_hoisted_root_bin() {
+    let dir = fresh_temp_dir("resolve");
+    let _ = fs::remove_dir_all(&dir);
+    let web = dir.join("web");
+    let api = dir.join("api");
+    fs::create_dir_all(web.join("src")).unwrap();
+    fs::create_dir_all(api.join("src")).unwrap();
+    fs::write(web.join("package.json"), "{\"name\":\"web\"}\n").unwrap();
+    fs::write(api.join("package.json"), "{\"name\":\"api\"}\n").unwrap();
+    fs::write(web.join("src/a.tla.ts"), "export const ok = true;\n").unwrap();
+    fs::write(api.join("src/b.tla.ts"), "export const ok = true;\n").unwrap();
+
+    write_mock_tla(
+        &dir,
+        "#!/bin/sh\nif [ \"$1\" = \"tlapm\" ]; then echo \"root-tla\"; exit 0; fi\necho \"from-root:$*\"\nexit 0\n",
+    );
+    write_mock_tla(
+        &web,
+        "#!/bin/sh\nif [ \"$1\" = \"tlapm\" ]; then echo \"web-tla\"; exit 0; fi\necho \"from-web:$*\"\nexit 1\n",
+    );
+
+    let cfg = RepoConfig::default();
+    let skips = d1_skips();
+    let ctx = GateContext {
+        root: &dir,
+        phase: Phase::PrePr,
+        skip_steps: &skips,
+        fail_fast: FailFastMode::RunAll,
+        config: &cfg,
+    };
+    let steps = TypeScriptPack.run_build_steps(&ctx);
+    assert_eq!(steps.len(), 2);
+    let api_step = steps.iter().find(|s| s.name == "ts_tla(api)").unwrap();
+    let web_step = steps.iter().find(|s| s.name == "ts_tla(web)").unwrap();
+    assert_eq!(api_step.status, Status::Pass);
+    assert_eq!(web_step.status, Status::Fail);
+    assert!(web_step.details.iter().any(|l| l.contains("from-web:")));
+
+    let (tools, _) = TypeScriptPack.collect_provenance(&dir);
+    assert_eq!(tools.get("tla").map(String::as_str), Some("root-tla"));
+    let _ = fs::remove_dir_all(&dir);
+}

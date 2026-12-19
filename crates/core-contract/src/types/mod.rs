@@ -215,12 +215,12 @@ pub struct CustomRule {
     pub lang: Option<Lang>,
     /// Finding severity (`Warning` by default).
     pub severity: Severity,
-    /// Exact forbidden substring matched on non-comment production lines.
-    pub forbid: String,
+    /// Exact forbidden substrings matched on non-comment production lines (from `forbid` and/or `forbid_any`).
+    pub forbid_patterns: Vec<String>,
     /// Optional relative path glob restricting which files this rule checks.
     pub glob: Option<String>,
-    /// Optional relative path glob excluding files from this rule.
-    pub exclude_glob: Option<String>,
+    /// Relative path globs excluding files from this rule (from `exclude_glob` and/or `exclude_globs`).
+    pub exclude_globs: Vec<String>,
     /// Self-explanatory summary (`>= 16` chars).
     pub summary: String,
     /// Self-explanatory rationale (`>= 16` chars).

@@ -260,12 +260,10 @@ fn custom_rule_applies_to_file(rule: &CustomRule, file: &ScannedFile) -> bool {
     {
         return false;
     }
-    if let Some(ref ex) = rule.exclude_glob
-        && path_glob_matches(ex, &file.rel_path)
-    {
-        return false;
-    }
-    true
+    !rule
+        .exclude_globs
+        .iter()
+        .any(|ex| path_glob_matches(ex, &file.rel_path))
 }
 
 fn scan_single_core_file(
@@ -410,7 +408,11 @@ fn scan_file_lines(
         }
 
         for rule in active_custom {
-            if trimmed.contains(&rule.forbid) {
+            if rule
+                .forbid_patterns
+                .iter()
+                .any(|pat| trimmed.contains(pat.as_str()))
+            {
                 out.findings.push(core_finding(
                     &rule.id,
                     rule.severity,
