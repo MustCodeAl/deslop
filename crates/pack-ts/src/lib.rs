@@ -63,6 +63,11 @@ impl LanguagePack for TypeScriptPack {
         if let Some(node) = probe_tool("node", "--version", root) {
             tools.insert("node".to_string(), node);
         }
+        if tla::repo_has_tla_specs(root)
+            && let Some((_bin, ver)) = tla::resolve_tla_binary_in_workspace(root)
+        {
+            tools.insert("tla".to_string(), ver);
+        }
         let mut locks = BTreeMap::new();
         for sub in WorkspaceRoots::discover_on_disk(root).ts_roots() {
             let sub_root = if sub.is_empty() {

@@ -1,51 +1,163 @@
 //! Target-triggered `tla-ts` (`tla`) D2 formal verification discovery, probing, and execution.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use core_contract::config::load_repo_config;
 use core_contract::types::{Layer, RepoConfig, Status, StepResult};
 use core_io::{normalize_rel_path, run_command_bounded, sanitize_terminal_text};
 use core_runner::step_exec::run_bounded_step;
 use core_scanner::walker::discover_files;
+use core_scanner::workspace_roots::WorkspaceRoots;
 
 const TLA_INSTALL_HINT: &str = "Install: bun add -d tla (or npm install -D tla)";
 
-/// Discovers `*.tla.ts` models, `*.tla` specs paired with a sibling `.cfg`, and configured `ts_tla_specs`.
+const AUTO_TLA_TS_SUFFIXES: &[&str] = &[".tla.ts", ".tla.tsx", ".tla.mts", ".tla.js", ".tla.mjs"];
+
+/// Result of classifying configured `ts_tla_specs` entries relative to discovered TS targets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TlaPartition {
+    /// Valid workspace-relative specs living outside every discovered TS sub-package.
+    pub unowned_root_specs: Vec<String>,
+    /// Configured entries that are missing, symlinks, invalid, or escape the workspace.
+    pub missing_or_invalid: Vec<String>,
+}
+
+/// Returns `true` for canonical `tla-ts` model filenames and `*.tla` files paired with a sibling `.cfg`.
 #[must_use]
-pub fn discover_tla_specs(target_root: &Path, configured_specs: &[String]) -> Vec<String> {
+pub fn is_auto_tla_spec(rel_path: &str, abs_path: &Path) -> bool {
+    AUTO_TLA_TS_SUFFIXES
+        .iter()
+        .any(|suffix| rel_path.ends_with(suffix))
+        || (rel_path.ends_with(".tla") && abs_path.with_extension("cfg").is_file())
+}
+
+/// Whether the TypeScript workspace contains one discovered package root or several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetLayout {
+    /// One package root (allows package-relative fallback when a configured path does not exist at workspace root).
+    SingleTarget,
+    /// Multiple package roots (configured `ts_tla_specs` paths must be unambiguous workspace-relative paths).
+    MultiTarget,
+}
+
+/// Discovers auto-detected and configured `tla-ts` specs owned by `target_root`, honoring `config.exclude_dirs`.
+#[must_use]
+pub fn discover_tla_specs(
+    workspace_root: &Path,
+    target_root: &Path,
+    sub: &str,
+    config: &RepoConfig,
+    layout: TargetLayout,
+) -> Vec<String> {
     let mut specs = BTreeSet::new();
-    let files = discover_files(target_root, &RepoConfig::default());
-    for file in files {
-        if file.rel_path.ends_with(".tla.ts")
-            || (file.rel_path.ends_with(".tla") && file.abs_path.with_extension("cfg").is_file())
-        {
+    let target_cfg = RepoConfig {
+        exclude_dirs: exclude_dirs_for_target(&config.exclude_dirs, sub),
+        ..RepoConfig::default()
+    };
+    for file in discover_files(target_root, &target_cfg) {
+        if is_auto_tla_spec(&file.rel_path, &file.abs_path) {
             specs.insert(file.rel_path);
         }
     }
-    for raw in configured_specs {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
+    for raw in &config.ts_tla_specs {
+        let Some(trimmed) = normalize_configured_spec(raw) else {
             continue;
-        }
-        let candidate = target_root.join(trimmed);
-        if candidate.is_file()
-            && let Some(rel) = normalize_rel_path(target_root, &candidate)
+        };
+        let ws_candidate = workspace_root.join(&trimmed);
+        if is_regular_file(&ws_candidate)
+            && normalize_rel_path(workspace_root, &ws_candidate).is_some()
+            && let Some(target_rel) = normalize_rel_path(target_root, &ws_candidate)
         {
-            specs.insert(rel);
+            specs.insert(target_rel);
+        } else if layout == TargetLayout::SingleTarget && !sub.is_empty() {
+            let local_candidate = target_root.join(&trimmed);
+            if is_regular_file(&local_candidate)
+                && let Some(target_rel) = normalize_rel_path(target_root, &local_candidate)
+            {
+                specs.insert(target_rel);
+            }
         }
     }
     specs.into_iter().collect()
 }
 
-/// Returns `true` when `root` contains auto-discovered or configured `tla-ts` formal specs.
+/// Classifies configured `ts_tla_specs` entries into unowned workspace-root specs vs. missing/invalid paths.
+#[must_use]
+pub fn partition_configured_tla_specs(
+    workspace_root: &Path,
+    targets: &[(String, PathBuf)],
+    configured: &[String],
+) -> TlaPartition {
+    let mut unowned = BTreeSet::new();
+    let mut missing = Vec::new();
+    for raw in configured {
+        let trimmed_raw = raw.trim();
+        if trimmed_raw.is_empty() {
+            continue;
+        }
+        let Some(cleaned) = normalize_configured_spec(trimmed_raw) else {
+            missing.push(trimmed_raw.to_string());
+            continue;
+        };
+        let ws_candidate = workspace_root.join(&cleaned);
+        let Some(ws_rel) = normalize_rel_path(workspace_root, &ws_candidate) else {
+            missing.push(trimmed_raw.to_string());
+            continue;
+        };
+        if is_regular_file(&ws_candidate) {
+            let claimed = targets
+                .iter()
+                .any(|(_, t_root)| normalize_rel_path(t_root, &ws_candidate).is_some());
+            if !claimed {
+                unowned.insert(ws_rel);
+            }
+            continue;
+        }
+        if targets.len() == 1 {
+            let local_candidate = targets[0].1.join(&cleaned);
+            if is_regular_file(&local_candidate)
+                && normalize_rel_path(&targets[0].1, &local_candidate).is_some()
+            {
+                continue;
+            }
+        }
+        missing.push(trimmed_raw.to_string());
+    }
+    TlaPartition {
+        unowned_root_specs: unowned.into_iter().collect(),
+        missing_or_invalid: missing,
+    }
+}
+
+/// Returns `true` when `root` has any configured `ts_tla_specs` or auto-discovered specs (honoring `exclude_dirs`).
 #[must_use]
 pub fn repo_has_tla_specs(root: &Path) -> bool {
     let cfg = load_repo_config(root).unwrap_or_default();
-    !discover_tla_specs(root, &cfg.ts_tla_specs).is_empty()
+    if cfg.ts_tla_specs.iter().any(|s| !s.trim().is_empty()) {
+        return true;
+    }
+    let discovered = WorkspaceRoots::discover_on_disk(root);
+    let ts_roots = discovered.ts_roots();
+    if ts_roots.is_empty() {
+        return !discover_tla_specs(root, root, "", &cfg, TargetLayout::SingleTarget).is_empty();
+    }
+    let layout = if ts_roots.len() == 1 {
+        TargetLayout::SingleTarget
+    } else {
+        TargetLayout::MultiTarget
+    };
+    ts_roots.iter().any(|sub| {
+        let target_root = if sub.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(sub)
+        };
+        !discover_tla_specs(root, &target_root, sub, &cfg, layout).is_empty()
+    })
 }
 
-/// Resolves a local or global `tla` executable without ever downloading from the network.
+/// Resolves a local or global `tla` executable for `target_root` without ever downloading from the network.
 pub(crate) fn resolve_tla_binary(
     workspace_root: &Path,
     target_root: &Path,
@@ -63,6 +175,42 @@ pub(crate) fn resolve_tla_binary(
 
     for bin in candidates {
         if let Some(obs) = probe_tla_bin(&bin, target_root) {
+            return Some((bin, obs));
+        }
+    }
+    None
+}
+
+/// Resolves `tla` across the workspace root, any discovered TS sub-package `node_modules/.bin/tla`, or `PATH`.
+pub(crate) fn resolve_tla_binary_in_workspace(workspace_root: &Path) -> Option<(String, String)> {
+    let mut seen = BTreeSet::new();
+    let mut candidates = Vec::new();
+    let push_local = |path: PathBuf, seen: &mut BTreeSet<String>, out: &mut Vec<String>| {
+        if path.is_file() {
+            let s = path.to_string_lossy().into_owned();
+            if seen.insert(s.clone()) {
+                out.push(s);
+            }
+        }
+    };
+    push_local(
+        workspace_root.join("node_modules/.bin/tla"),
+        &mut seen,
+        &mut candidates,
+    );
+    for sub in WorkspaceRoots::discover_on_disk(workspace_root).ts_roots() {
+        if !sub.is_empty() {
+            push_local(
+                workspace_root.join(sub).join("node_modules/.bin/tla"),
+                &mut seen,
+                &mut candidates,
+            );
+        }
+    }
+    candidates.push("tla".to_string());
+
+    for bin in candidates {
+        if let Some(obs) = probe_tla_bin(&bin, workspace_root) {
             return Some((bin, obs));
         }
     }
@@ -91,13 +239,36 @@ fn probe_tla_bin(bin: &str, cwd: &Path) -> Option<String> {
     None
 }
 
+/// Builds a failing `D2` step for missing or invalid `ts_tla_specs` entries in `deslop.toml`.
+pub(crate) fn missing_specs_step(missing: &[String]) -> StepResult {
+    StepResult {
+        name: "ts_tla".to_string(),
+        layer: Layer::RuntimeD2,
+        status: Status::Fail,
+        duration_ms: 0,
+        summary: format!(
+            "{} configured `ts_tla_specs` entry/entries in `deslop.toml` do not exist or are invalid.",
+            missing.len()
+        ),
+        details: missing
+            .iter()
+            .map(|m| {
+                format!("Missing or invalid spec path: '{m}' — fix or remove it in `deslop.toml`.")
+            })
+            .collect(),
+        test_counts: None,
+    }
+}
+
 /// Runs `tla-ts` model checking over `specs` at tier `Layer::RuntimeD2`.
 pub(crate) fn run_tla_step(
     workspace_root: &Path,
     target_root: &Path,
     specs: &[String],
 ) -> StepResult {
-    let Some((bin, _obs)) = resolve_tla_binary(workspace_root, target_root) else {
+    let resolved = resolve_tla_binary(workspace_root, target_root)
+        .or_else(|| resolve_tla_binary_in_workspace(workspace_root));
+    let Some((bin, _obs)) = resolved else {
         return StepResult {
             name: "ts_tla".to_string(),
             layer: Layer::RuntimeD2,
@@ -129,4 +300,45 @@ pub(crate) fn run_tla_step(
     );
     res.layer = Layer::RuntimeD2;
     res
+}
+
+fn exclude_dirs_for_target(exclude_dirs: &[String], sub: &str) -> Vec<String> {
+    let clean_sub = sub.trim().trim_matches('/');
+    if clean_sub.is_empty() {
+        return exclude_dirs.to_vec();
+    }
+    let prefix = format!("{clean_sub}/");
+    let mut out = Vec::new();
+    for ex in exclude_dirs {
+        let trimmed = ex.replace('\\', "/");
+        let trimmed = trimmed.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !trimmed.contains('/') {
+            out.push(trimmed.to_string());
+        } else if let Some(rest) = trimmed.strip_prefix(&prefix)
+            && !rest.is_empty()
+        {
+            out.push(rest.to_string());
+        }
+    }
+    out
+}
+
+fn normalize_configured_spec(raw: &str) -> Option<String> {
+    let normalized = raw.trim().replace('\\', "/");
+    let mut stripped = normalized.as_str();
+    while let Some(rest) = stripped.strip_prefix("./") {
+        stripped = rest;
+    }
+    if stripped.is_empty() {
+        None
+    } else {
+        Some(stripped.to_string())
+    }
+}
+
+fn is_regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
 }

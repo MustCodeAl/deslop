@@ -25,7 +25,7 @@ pub fn probe_ts_environment(root: &Path) -> Vec<DoctorCheck> {
         }
     });
     if crate::tla::repo_has_tla_specs(root) {
-        checks.push(match crate::tla::resolve_tla_binary(root, root) {
+        checks.push(match crate::tla::resolve_tla_binary_in_workspace(root) {
             Some((_bin, obs)) => DoctorCheck {
                 name: "tla".to_string(),
                 level: ProbeLevel::Healthy,

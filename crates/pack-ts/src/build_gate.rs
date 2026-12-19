@@ -54,7 +54,13 @@ pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
 
         let tla_name = qualify_step_name("ts_tla", sub);
         if ctx.phase == Phase::PrePr && !should_skip_step(ctx.skip_steps, "ts_tla", &tla_name) {
-            let specs = crate::tla::discover_tla_specs(target_root, &ctx.config.ts_tla_specs);
+            let layout = if targets.len() == 1 {
+                crate::tla::TargetLayout::SingleTarget
+            } else {
+                crate::tla::TargetLayout::MultiTarget
+            };
+            let specs =
+                crate::tla::discover_tla_specs(ctx.root, target_root, sub, ctx.config, layout);
             if !specs.is_empty() {
                 let mut res = crate::tla::run_tla_step(ctx.root, target_root, &specs);
                 res.name = tla_name;
@@ -64,6 +70,25 @@ pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
                     return steps;
                 }
             }
+        }
+    }
+
+    if ctx.phase == Phase::PrePr && !should_skip_step(ctx.skip_steps, "ts_tla", "ts_tla") {
+        let partition = crate::tla::partition_configured_tla_specs(
+            ctx.root,
+            &targets,
+            &ctx.config.ts_tla_specs,
+        );
+        if !partition.missing_or_invalid.is_empty() {
+            let res = crate::tla::missing_specs_step(&partition.missing_or_invalid);
+            steps.push(res);
+            if ctx.fail_fast == FailFastMode::StopOnFailure {
+                return steps;
+            }
+        }
+        if !partition.unowned_root_specs.is_empty() {
+            let res = crate::tla::run_tla_step(ctx.root, ctx.root, &partition.unowned_root_specs);
+            steps.push(res);
         }
     }
     steps
