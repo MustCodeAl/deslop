@@ -76,7 +76,13 @@ struct FileScanMeta<'a> {
 impl FileScanMeta<'_> {
     fn full_code(&self) -> &str {
         self.full_code_cell.get_or_init(|| {
-            let mut out = String::new();
+            let total_bytes: usize = self
+                .stripped
+                .iter()
+                .filter(|l| !l.in_test)
+                .map(|l| l.code.len().saturating_add(1))
+                .sum();
+            let mut out = String::with_capacity(total_bytes);
             for l in self.stripped {
                 if !l.in_test {
                     if !out.is_empty() {

@@ -17,6 +17,8 @@ use core_receipt::builder::{GitDirtyState, ReceiptInput, build_receipt, receipt_
 use core_scanner::rules::scan_core_filtered;
 use core_scanner::walker::{ScannedFile, discover_files, git_changed_files, git_head_and_dirty};
 
+use crate::companion_findings::collect_companion_findings;
+use crate::companion_util::WorkspaceFiles;
 use crate::pack::{
     DoctorCheck, FailFastMode, GateContext, InitAction, InitExecutable, LanguagePack, ProbeLevel,
     ScanContext,
@@ -167,6 +169,24 @@ pub fn run_check(
             }
         }
     }
+
+    let workspace_files = if files_to_scan.is_empty() {
+        WorkspaceFiles::Empty
+    } else {
+        WorkspaceFiles::HasSources
+    };
+    let changed_set: Option<BTreeSet<&str>> = match opts.scope {
+        ScanScope::FullRepo => None,
+        ScanScope::ChangedOnly => Some(files_to_scan.iter().map(|f| f.rel_path.as_str()).collect()),
+    };
+    raw_findings.extend(collect_companion_findings(
+        root,
+        workspace_files,
+        changed_set.as_ref(),
+        &config.exclude_dirs,
+        opts.lang_filter,
+        &disabled,
+    ));
 
     let (project_waivers, mut waiver_file_findings) = load_project_waivers(root);
     let waiver_outcome = apply_waivers(
@@ -390,6 +410,7 @@ pub fn run_doctor(root: &Path, packs: &[&dyn LanguagePack]) -> Vec<DoctorCheck> 
             },
         });
     }
+    all_checks.extend(crate::doctor_companions::probe_companions(root));
     all_checks
 }
 

@@ -19,6 +19,7 @@ fn d1_skips() -> Vec<String> {
         "rust_deny",
         "rust_machete",
         "rust_deslop_please",
+        "rust_deslopfy",
     ]
     .into_iter()
     .map(str::to_string)

@@ -1,5 +1,7 @@
 //! Trait interface implemented by every `pack-*` language or cross-wire pack.
 
+use core_io::Tone;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -153,18 +155,50 @@ pub fn missing_tool_step(name: &str, install_hint: &str) -> StepResult {
 /// Renders `deslop doctor` diagnostic probes into human-readable terminal text.
 #[must_use]
 pub fn render_doctor_human(checks: &[DoctorCheck]) -> String {
-    let mut out = String::from("=== Environment Doctor ===\n");
+    let style = core_io::Style::stdout();
+    let mut out = style.section("Environment Doctor");
+    let mut ok_count = 0usize;
+    let mut opt_count = 0usize;
+    let mut blk_count = 0usize;
     for c in checks {
-        let tag = match c.level {
-            ProbeLevel::Healthy => "OK      ",
-            ProbeLevel::Degraded => "OPTIONAL",
-            ProbeLevel::Blocking => "BLOCKING",
+        let badge = match c.level {
+            ProbeLevel::Healthy => {
+                ok_count += 1;
+                style.paint(Tone::GreenBold, "[OK      ]")
+            }
+            ProbeLevel::Degraded => {
+                opt_count += 1;
+                style.paint(Tone::YellowBold, "[OPTIONAL]")
+            }
+            ProbeLevel::Blocking => {
+                blk_count += 1;
+                style.paint(Tone::RedBold, "[BLOCKING]")
+            }
         };
-        out.push_str(&format!("  [{tag}] {:<16} {}\n", c.name, c.observation));
+        out.push_str(&format!(
+            "  {badge} {:<16} {}\n",
+            style.paint(Tone::Bold, &c.name),
+            style.paint(Tone::Dim, &c.observation)
+        ));
         if !c.action.is_empty() {
-            out.push_str(&format!("             Action: {}\n", c.action));
+            out.push_str(&format!(
+                "             {} {}\n",
+                style.paint(Tone::CyanBold, "Fix:"),
+                c.action
+            ));
         }
     }
+    out.push_str(&format!(
+        "\n{} {} ok, {} optional, {} blocking\n",
+        style.paint(Tone::Bold, "Summary:"),
+        style.paint(Tone::Green, &ok_count.to_string()),
+        style.paint(Tone::Yellow, &opt_count.to_string()),
+        if blk_count > 0 {
+            style.paint(Tone::RedBold, &blk_count.to_string())
+        } else {
+            style.paint(Tone::Dim, "0")
+        }
+    ));
     out
 }
 

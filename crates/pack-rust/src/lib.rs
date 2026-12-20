@@ -5,6 +5,7 @@ pub mod build_gate;
 pub mod crate_context;
 mod crate_guides;
 pub mod deps;
+mod doctor_cache;
 pub mod doctor_init;
 pub mod local_api;
 pub mod rules_catalog;
@@ -67,6 +68,12 @@ impl LanguagePack for RustPack {
         }
         if let Some(cargo) = probe_tool("cargo", "--version", root) {
             tools.insert("cargo".to_string(), cargo);
+        }
+        if let Some(deslopfy) = probe_tool("cargo-deslopfy", "--version", root) {
+            tools.insert("cargo-deslopfy".to_string(), deslopfy);
+        }
+        if let Some(mbx) = probe_tool("mbx", "--version", root) {
+            tools.insert("mbx".to_string(), mbx);
         }
         let mut locks = BTreeMap::new();
         for sub in WorkspaceRoots::discover_on_disk(root).rust_roots() {
