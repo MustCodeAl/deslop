@@ -35,7 +35,12 @@ pub(crate) fn tool_definitions() -> Value {
                 ("warnings", "integer"),
                 ("score", "integer"),
                 ("truncated", "boolean"),
+                ("facets", "object"),
+                ("organized", "object"),
                 ("findings", "array"),
+                ("by_file", "array"),
+                ("batch_hints", "array"),
+                ("concurrency_plan", "object"),
             ]),
         ),
         (
@@ -216,37 +221,7 @@ fn schema_cwd_only() -> Value {
 }
 
 fn schema_check() -> Value {
-    obj_schema(
-        &[
-            ("cwd", "string", "Repository directory path (default: '.')"),
-            (
-                "lang",
-                "string",
-                "Optional language filter: rust, go, typescript, ts, or wire (default: all languages)",
-            ),
-            (
-                "changed",
-                "boolean",
-                "Only scan uncommitted files (default: false)",
-            ),
-            (
-                "strict",
-                "boolean",
-                "Treat warnings as errors when setting isError (default: false)",
-            ),
-            (
-                "summary_only",
-                "boolean",
-                "Return counts, score, and summary text without per-finding details (default: false)",
-            ),
-            (
-                "max_findings",
-                "integer",
-                "Maximum findings to include in output before truncating (default: 50)",
-            ),
-        ],
-        &[],
-    )
+    obj_schema(crate::check_args::CHECK_SCHEMA_PROPS, &[])
 }
 
 fn schema_gate() -> Value {
@@ -272,6 +247,11 @@ fn schema_gate() -> Value {
                 "receipt",
                 "string",
                 "Optional relative path to write verification receipt JSON (default: omitted; no file written unless set)",
+            ),
+            (
+                "with",
+                "string",
+                "Optional comma-separated deep Rust tools to include (audit, geiger, llvm-cov, careful, mutants, anneal, hakari, vet, rust-anything, fast-anything, all)",
             ),
         ],
         &[],

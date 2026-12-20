@@ -27,5 +27,8 @@ pack-wire.workspace = true
 serde_json.workspace = true
 usage-rs.workspace = true
 
+[dev-dependencies]
+usage-rs = { version = "7.6", features = ["test", "completions"] }
+
 [lints]
 workspace = true

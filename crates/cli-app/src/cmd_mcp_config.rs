@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use core_io::atomic_write;
 use serde_json::{Map, Value, json};
 
-use crate::args_mcp::{McpDryRun, McpScope};
+use crate::args::{McpDryRun, McpScope};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum McpMutateOp {

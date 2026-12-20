@@ -8,14 +8,14 @@ use core_runner::selftest::SelftestKeepMode;
 use usage_rs::complete::Shell;
 use usage_rs::{Args, Subcommands};
 
-use crate::args_mcp::CliOutput;
-use crate::args_types::{Command, CrateContextMode};
+use super::args_mcp::CliOutput;
+use super::args_types::{Command, CrateContextMode};
 
 /// Shared `--cwd` and `--json` flags.
 #[derive(Debug, Args)]
 pub(crate) struct RootOutputArgs {
     /// Target repository directory (default: current directory `.`).
-    #[usage(long, default = ".")]
+    #[usage(long, default = ".", value_hint = ValueHint::DirPath)]
     pub(crate) cwd: PathBuf,
     /// Emit machine-readable JSON output.
     #[usage(long)]
@@ -26,7 +26,7 @@ pub(crate) struct RootOutputArgs {
 #[derive(Debug, Args)]
 pub(crate) struct InspectArgs {
     /// Target repository directory (default: current directory `.`).
-    #[usage(long, default = ".")]
+    #[usage(long, default = ".", value_hint = ValueHint::DirPath)]
     pub(crate) cwd: PathBuf,
     /// Compare `<base-receipt.json>` vs. `<head-receipt.json>` and fail on regressions.
     #[usage(long)]
@@ -40,6 +40,7 @@ pub(crate) struct InspectArgs {
 
 /// Arguments for `deslop waive`.
 #[derive(Debug, Args)]
+#[usage(effect = "write")]
 pub(crate) struct WaiveArgs {
     /// Rule ID to waive (for example `RUST_CLONE_DENSITY`).
     pub(crate) rule: Option<String>,
@@ -53,7 +54,7 @@ pub(crate) struct WaiveArgs {
     #[usage(long)]
     pub(crate) expires: Option<String>,
     /// Target repository directory (default: current directory `.`).
-    #[usage(long, default = ".")]
+    #[usage(long, default = ".", value_hint = ValueHint::DirPath)]
     pub(crate) cwd: PathBuf,
     /// Emit JSON record.
     #[usage(long)]
@@ -64,10 +65,10 @@ pub(crate) struct WaiveArgs {
 #[derive(Debug, Args)]
 pub(crate) struct TimingsArgs {
     /// Target repository directory (default: current directory `.`).
-    #[usage(long, default = ".")]
+    #[usage(long, default = ".", value_hint = ValueHint::DirPath)]
     pub(crate) cwd: PathBuf,
     /// Explicit path to `cargo-timing*.html`.
-    #[usage(long)]
+    #[usage(long, value_hint = ValueHint::FilePath)]
     pub(crate) file: Option<PathBuf>,
     /// Emit JSON report.
     #[usage(long)]
@@ -77,7 +78,7 @@ pub(crate) struct TimingsArgs {
 /// Arguments for `deslop ai`.
 #[derive(Debug, Args)]
 pub(crate) struct AiArgs {
-    /// AI harness subcommand (`sync`, `review-copy`, or `crate-context`).
+    /// AI harness subcommand (`sync`, `review-copy`, `crate-context`, or `hooks`).
     #[usage(subcommand)]
     pub(crate) action: Option<AiSubcommand>,
 }
@@ -124,7 +125,7 @@ pub(crate) struct AiReviewCopyArgs {
 #[derive(Debug, Args)]
 pub(crate) struct AiCrateContextArgs {
     /// Target repository directory (default: current directory `.`).
-    #[usage(long, default = ".")]
+    #[usage(long, default = ".", value_hint = ValueHint::DirPath)]
     pub(crate) cwd: PathBuf,
     /// Inspect a workspace or cached `$CARGO_HOME` dependency's `pub` API offline.
     #[usage(long = "crate")]
@@ -139,12 +140,17 @@ pub(crate) struct AiCrateContextArgs {
 
 /// Arguments for `deslop ai hooks`.
 #[derive(Debug, Args)]
+#[usage(effect = "write")]
 pub(crate) struct AiHooksArgs {
     /// Target repository directory (default: current directory `.`).
-    #[usage(long, default = ".")]
+    #[usage(long, default = ".", value_hint = ValueHint::DirPath)]
     pub(crate) cwd: PathBuf,
     /// Target client: `claude`, `codex`, `cursor`, `antigravity`, `git`, or `all` (default: `all`).
-    #[usage(long, default = "all")]
+    #[usage(
+        long,
+        default = "all",
+        choices("claude", "codex", "cursor", "antigravity", "git", "all")
+    )]
     pub(crate) provider: String,
     /// Preview hook changes without writing to disk.
     #[usage(long)]

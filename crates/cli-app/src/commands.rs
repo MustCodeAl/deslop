@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use core_contract::types::{Phase, Status, StrictMode};
-use core_receipt::render::{render_check, render_gate_human};
+use core_receipt::organize::FindingFilter;
+use core_receipt::render::{render_check_with_options, render_gate_human};
+use core_receipt::render_opts::RenderOptions;
 use core_runner::pack::{LanguagePack, ProbeLevel, doctor_checks_to_json, render_doctor_human};
 use core_runner::runner::{
     ApplyMode, CheckOptions, GateOptions, ScanScope, run_check, run_doctor, run_gate, run_init,
@@ -19,6 +21,8 @@ use crate::cmd_ai::{
     handle_ai_crate_context, handle_ai_hooks, handle_ai_review_copy, handle_ai_sync,
 };
 use crate::cmd_arch::handle_dsm;
+use crate::cmd_catalog::{WaiversMode, handle_rules_list, handle_rules_show, handle_waivers};
+use crate::cmd_lifecycle::{handle_plan, handle_status};
 use crate::cmd_mcp::handle_mcp_action;
 use crate::cmd_receipt::{handle_inspect, handle_selftest, handle_waive};
 use crate::cmd_rust::{handle_deps, handle_timings};
@@ -63,7 +67,41 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
             strict,
             lang,
             format,
-        } => handle_check(&root, scope, strict, lang, format, &packs),
+            out_file,
+            filter,
+            render,
+        } => handle_check(
+            &root,
+            scope,
+            strict,
+            lang,
+            format,
+            out_file.as_deref(),
+            &filter,
+            &render,
+            &packs,
+        ),
+        Command::Status {
+            root,
+            format,
+            verbosity,
+        } => handle_status(&root, format, verbosity, &packs),
+        Command::Plan {
+            root,
+            scope,
+            lang,
+            group_by,
+            format,
+            verbosity,
+        } => handle_plan(&root, scope, lang, group_by, format, verbosity, &packs),
+        Command::RulesList {
+            lang,
+            query,
+            format,
+        } => handle_rules_list(lang, query.as_deref(), format, &packs),
+        Command::RulesShow { rule_id, output } => handle_rules_show(&rule_id, output, &packs),
+        Command::WaiversList { root, output } => handle_waivers(&root, WaiversMode::List, output),
+        Command::WaiversCheck { root, output } => handle_waivers(&root, WaiversMode::Check, output),
         Command::Gate {
             root,
             phase,
@@ -72,10 +110,11 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
             fail_fast,
             lang,
             skip,
+            with,
             receipt,
             output,
         } => handle_gate(
-            &root, phase, strict, taint, fail_fast, lang, skip, receipt, &packs, output,
+            &root, phase, strict, taint, fail_fast, lang, skip, with, receipt, &packs, output,
         ),
         Command::Inspect {
             root,
@@ -190,20 +229,47 @@ fn handle_init(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "CLI check handler forwards parsed Command::Check fields cleanly"
+)]
 fn handle_check(
     root: &Path,
     scope: ScanScope,
     strict: StrictMode,
     lang: Option<core_contract::types::Lang>,
     format: core_contract::types::OutputFormat,
+    out_file: Option<&Path>,
+    filter: &FindingFilter,
+    render: &RenderOptions,
     packs: &[&dyn LanguagePack],
 ) -> i32 {
     let mut opts = CheckOptions::default_now();
     opts.scope = scope;
     opts.lang_filter = lang;
     match run_check(root, &opts, packs) {
-        Ok(rep) => {
-            write_out(&render_check(&rep.findings, &rep.summary, format));
+        Ok(mut rep) => {
+            if !filter.is_empty() {
+                rep.findings.retain(|f| filter.matches(f));
+                rep.summary.errors = rep
+                    .findings
+                    .iter()
+                    .filter(|f| f.severity == core_contract::types::Severity::Error)
+                    .count();
+                rep.summary.warnings = rep.findings.len().saturating_sub(rep.summary.errors);
+            }
+            let rendered = render_check_with_options(&rep.findings, &rep.summary, format, render);
+            if let Some(target) = out_file {
+                if let Err(err) = core_io::atomic_write(target, rendered.as_bytes()) {
+                    write_err(&format!(
+                        "Failed writing output to '{}': {err}\n",
+                        target.display()
+                    ));
+                    return 1;
+                }
+            } else {
+                write_out(&rendered);
+            }
             if rep.summary.errors > 0 || (strict == StrictMode::Strict && rep.summary.warnings > 0)
             {
                 2
@@ -230,6 +296,7 @@ fn handle_gate(
     fail_fast: core_runner::pack::FailFastMode,
     lang: Option<core_contract::types::Lang>,
     skip: Vec<String>,
+    with: Vec<String>,
     receipt: Option<String>,
     packs: &[&dyn LanguagePack],
     output: CliOutput,
@@ -237,6 +304,7 @@ fn handle_gate(
     let mut opts = GateOptions::default_now(phase);
     opts.lang_filter = lang;
     opts.skip_steps = skip;
+    opts.with_steps = with;
     opts.fail_fast = fail_fast;
     opts.receipt_path = receipt;
     match run_gate(root, opts, packs) {

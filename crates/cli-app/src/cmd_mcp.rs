@@ -6,7 +6,7 @@ use core_io::{Style, Tone, probe_tool, run_command_bounded};
 use core_runner::pack::LanguagePack;
 use serde_json::{Map, Value, json};
 
-use crate::args_mcp::{
+use crate::args::{
     CliOutput, McpAction, McpClientFilter, McpDryRun, McpProvider, McpScope, McpTokensaveMode,
 };
 use crate::cmd_mcp_config::{McpMutateOp, check_json_mcp_status, home_dir, mutate_json_config};

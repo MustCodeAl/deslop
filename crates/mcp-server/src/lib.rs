@@ -1,5 +1,6 @@
 //! Stdio JSON-RPC 2.0 MCP server exposing `deslop` verification tools.
 
+mod check_args;
 mod prompts;
 mod schemas;
 pub mod tools;

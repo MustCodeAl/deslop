@@ -3,14 +3,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::check_args::{parse_check_query, str_arg};
 use ai_harness::review_packet::build_copy_review_packet;
 use ai_harness::sync::{SyncMode, sync_harnesses};
-use core_contract::types::{Lang, OutputFormat, Phase, Status};
+use core_contract::types::{Lang, Phase, Status};
+use core_receipt::batch_hints::check_triage_json;
 use core_receipt::builder::{receipt_from_json, receipt_to_json};
+use core_receipt::concurrency::build_concurrency_plan_json;
 use core_receipt::diff::{diff_receipts, diff_to_json};
+use core_receipt::organize::{build_facets_summary_json, build_organized_json};
 use core_receipt::render::{
-    render_check, render_diff_human, render_gate_human, render_receipt_human,
+    render_check_with_options, render_diff_human, render_gate_human, render_receipt_human,
 };
+use core_receipt::render_opts::{finding_to_json, shape_top_level_json};
 use core_runner::pack::{LanguagePack, ProbeLevel, doctor_checks_to_json, render_doctor_human};
 use core_runner::runner::{CheckOptions, GateOptions, ScanScope, run_check, run_doctor, run_gate};
 use core_runner::selftest::{SelftestKeepMode, run_selftest};
@@ -95,6 +100,10 @@ fn run_check_tool(
         Ok(l) => l,
         Err(msg) => return err_result(msg),
     };
+    let query = match parse_check_query(args) {
+        Ok(q) => q,
+        Err(msg) => return err_result(msg),
+    };
 
     let mut opts = CheckOptions::default_now();
     opts.scope = if changed {
@@ -105,7 +114,16 @@ fn run_check_tool(
     opts.lang_filter = lang;
 
     match run_check(root, &opts, packs) {
-        Ok(rep) => {
+        Ok(mut rep) => {
+            if !query.filter.is_empty() {
+                rep.findings.retain(|f| query.filter.matches(f));
+                rep.summary.errors = rep
+                    .findings
+                    .iter()
+                    .filter(|f| f.severity == core_contract::types::Severity::Error)
+                    .count();
+                rep.summary.warnings = rep.findings.len().saturating_sub(rep.summary.errors);
+            }
             let failed = rep.summary.errors > 0 || (strict && rep.summary.warnings > 0);
             let total_findings = rep.findings.len();
             let shown_slice = if summary_only {
@@ -117,7 +135,7 @@ fn run_check_tool(
 
             let mut text = if summary_only {
                 format!(
-                    "Summary: {} error(s), {} warning(s), {} waived across {} files (score {}/100, {} ms).",
+                    "Summary: {}E {}W {} waived {} files score:{}/100 {}ms",
                     rep.summary.errors,
                     rep.summary.warnings,
                     rep.summary.waived_count,
@@ -126,11 +144,11 @@ fn run_check_tool(
                     rep.summary.duration_ms
                 )
             } else {
-                render_check(shown_slice, &rep.summary, OutputFormat::Human)
+                render_check_with_options(shown_slice, &rep.summary, query.format, &query.render)
             };
             if truncated {
                 text.push_str(&format!(
-                    "\n[truncated: showing {} of {} findings; pass `changed: true`, `lang`, or a higher `max_findings` to inspect the rest]",
+                    "\n[truncated: {}/{} findings; filter or raise `max_findings`]",
                     shown_slice.len(),
                     total_findings
                 ));
@@ -138,19 +156,11 @@ fn run_check_tool(
 
             let finding_vals: Vec<Value> = shown_slice
                 .iter()
-                .map(|f| {
-                    json!({
-                        "rule_id": f.rule_id,
-                        "severity": f.severity.as_str(),
-                        "file": f.file,
-                        "line": f.line,
-                        "what": f.what,
-                        "fix": f.fix,
-                    })
-                })
+                .map(|f| finding_to_json(f, &query.render))
                 .collect();
 
-            let structured = json!({
+            let (by_file_json, batch_hints_json) = check_triage_json(&rep.findings);
+            let raw_structured = json!({
                 "files_scanned": rep.summary.files_scanned,
                 "errors": rep.summary.errors,
                 "warnings": rep.summary.warnings,
@@ -159,13 +169,19 @@ fn run_check_tool(
                 "total_findings": total_findings,
                 "shown_findings": shown_slice.len(),
                 "truncated": truncated,
+                "verbosity": query.render.verbosity.as_str(),
+                "facets": build_facets_summary_json(&rep.findings),
+                "organized": build_organized_json(&rep.findings, query.render.group_by),
+                "by_file": by_file_json,
+                "batch_hints": batch_hints_json,
+                "concurrency_plan": build_concurrency_plan_json(&rep.findings),
                 "findings": finding_vals,
             });
 
             ToolCallResult {
                 text,
                 is_error: failed,
-                structured: Some(structured),
+                structured: Some(shape_top_level_json(raw_structured, &query.render)),
             }
         }
         Err(err) => err_result(format!("Check failed: {err}")),
@@ -195,8 +211,17 @@ fn run_gate_tool(
     };
     let receipt = str_arg(args, "receipt").map(ToString::to_string);
 
+    let with_steps: Vec<String> = str_arg(args, "with")
+        .map(|raw| {
+            raw.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
     let mut opts = GateOptions::default_now(phase);
     opts.lang_filter = lang;
+    opts.with_steps = with_steps;
     opts.receipt_path = receipt;
     match run_gate(root, opts, packs) {
         Ok(rep) => {
@@ -405,12 +430,6 @@ fn run_crate_context_tool(root: &Path, args: Option<&Map<String, Value>>) -> Too
 fn bool_arg(args: Option<&Map<String, Value>>, key: &str) -> bool {
     args.and_then(|m| m.get(key))
         .is_some_and(|v| matches!(v, Value::Bool(true)))
-}
-
-fn str_arg<'a>(args: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a str> {
-    args.and_then(|m| m.get(key))
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
 }
 
 fn err_result(msg: String) -> ToolCallResult {

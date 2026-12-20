@@ -1,21 +1,38 @@
 //! Typed CLI argument parser powered by `usage-rs` with strict unknown-flag rejection.
 
+mod args_check;
+mod args_gate;
+use args_gate::{GateArgs, convert_gate};
+mod args_lifecycle;
+mod args_mcp;
+mod args_sub;
+mod args_types;
+
+pub(crate) use self::args_mcp::{
+    McpAction, McpClientFilter, McpDryRun, McpProvider, McpScope, McpTokensaveMode,
+};
+
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use core_contract::types::{Lang, OutputFormat, Phase, StrictMode};
-use core_runner::pack::FailFastMode;
 use core_runner::runner::{ApplyMode, ScanScope};
 use usage_rs::complete::Shell;
 use usage_rs::{Args, Cli, Subcommands};
 
-pub(crate) use crate::args_mcp::{CliOutput, TaintPolicy};
-use crate::args_mcp::{McpArgs, convert_mcp_args};
-use crate::args_sub::{
+use self::args_check::{CheckFormatFlags, CheckTriageArgs, convert_check_triage};
+use self::args_lifecycle::{
+    LifecycleGateArgs, PlanArgs, PreCommitArgs, RulesArgs, StatusArgs, WaiversArgs,
+    convert_lifecycle_gate, convert_plan, convert_pre_commit, convert_rules, convert_status,
+    convert_waivers,
+};
+pub(crate) use self::args_mcp::{CliOutput, TaintPolicy};
+use self::args_mcp::{McpArgs, convert_mcp_args};
+use self::args_sub::{
     AiArgs, CompletionsArgs, InspectArgs, RootOutputArgs, SelftestArgs, TimingsArgs, WaiveArgs,
     convert_ai, convert_completions, convert_inspect, convert_selftest, convert_waive,
 };
-pub(crate) use crate::args_types::{Command, CrateContextMode};
+pub(crate) use self::args_types::{Command, CrateContextMode};
 
 /// Root `deslop` CLI definition compiled by `usage-rs`.
 #[derive(Debug, Cli)]
@@ -41,7 +58,24 @@ pub(crate) enum CliCommand {
     /// Preview or create starter guardrails, `mise.mbx.toml`, and hooks.
     Init(InitArgs),
     /// Run sub-second static D0 checks without compiling or invoking AI.
-    Check(CheckArgs),
+    Check(Box<CheckArgs>),
+    /// Lifecycle shortcut: fast D0 pre-commit verification.
+    #[usage(name = "pre-commit")]
+    PreCommit(PreCommitArgs),
+    /// Lifecycle shortcut: D0 + D1 post-build verification gate.
+    #[usage(name = "post-build")]
+    PostBuild(LifecycleGateArgs),
+    /// Lifecycle shortcut: full pre-PR gate with receipt generation.
+    #[usage(name = "pre-pr")]
+    PrePr(LifecycleGateArgs),
+    /// Unified repo health snapshot (doctor, static score, receipt, waivers, AI sync).
+    Status(StatusArgs),
+    /// Prioritized concurrency wave & batch-edit schedule for parallel agents.
+    Plan(PlanArgs),
+    /// Search, list, or inspect deterministic rules (`list`, `show <RULE_ID>`).
+    Rules(RulesArgs),
+    /// List or validate project waivers (`list`, `check`).
+    Waivers(WaiversArgs),
     /// Run staged verification (`D0` + `D1` + `D2`) and record an honest receipt.
     Gate(GateArgs),
     /// Read a receipt or diff base vs. head receipts to block silent regressions.
@@ -68,9 +102,16 @@ pub(crate) enum CliCommand {
 
 /// Arguments for `deslop init`.
 #[derive(Debug, Args)]
+#[usage(
+    effect = "write",
+    example(
+        "deslop init --apply",
+        help = "Write starter guardrails and hooks atomically"
+    )
+)]
 pub(crate) struct InitArgs {
     /// Target repository directory (default: current directory `.`).
-    #[usage(long, default = ".")]
+    #[usage(long, default = ".", value_hint = ValueHint::DirPath)]
     pub(crate) cwd: PathBuf,
     /// Write missing config files and hook scripts atomically.
     #[usage(long)]
@@ -83,25 +124,20 @@ pub(crate) struct InitArgs {
     pub(crate) json: bool,
 }
 
-/// Shorthand output-format flags for `deslop check`.
-#[derive(Debug, Args)]
-pub(crate) struct CheckFormatFlags {
-    /// Shorthand for `--format json`.
-    #[usage(long)]
-    pub(crate) json: bool,
-    /// Shorthand for `--format sarif`.
-    #[usage(long)]
-    pub(crate) sarif: bool,
-    /// Shorthand for `--format github`.
-    #[usage(long)]
-    pub(crate) github: bool,
-}
-
 /// Arguments for `deslop check`.
 #[derive(Debug, Args)]
+#[usage(
+    effect = "read",
+    exit_code(0, "all static checks passed"),
+    exit_code(2, "static errors or strict warnings detected"),
+    example(
+        "deslop check --changed --strict",
+        help = "Verify only changed files strictly"
+    )
+)]
 pub(crate) struct CheckArgs {
     /// Target repository directory (default: current directory `.`).
-    #[usage(long, default = ".")]
+    #[usage(long, default = ".", value_hint = ValueHint::DirPath)]
     pub(crate) cwd: PathBuf,
     /// Scan only files changed/untracked in git (plus manifests).
     #[usage(long)]
@@ -110,54 +146,23 @@ pub(crate) struct CheckArgs {
     #[usage(long)]
     pub(crate) strict: bool,
     /// Filter to a specific pack: `rust`, `go`, `typescript` (`ts`), or `wire`.
-    #[usage(long)]
+    #[usage(long, choices("rust", "go", "typescript", "ts", "wire"))]
     pub(crate) lang: Option<String>,
-    /// Output format: `human`, `json`, `sarif`, or `github`.
-    #[usage(long)]
+    /// Output format: `human`, `json`, `jsonl`, `md`, `tsv`, `compact`, `sarif`, or `github`.
+    #[usage(
+        long,
+        choices(
+            "human", "json", "jsonl", "ndjson", "md", "markdown", "tsv", "compact", "sarif",
+            "github"
+        )
+    )]
     pub(crate) format: Option<String>,
     /// Shorthand output format flags (`--json`, `--sarif`, `--github`).
     #[usage(flatten)]
     pub(crate) format_flags: CheckFormatFlags,
-}
-
-/// Shared JSON output flag used to keep `GateArgs` concise.
-#[derive(Debug, Args)]
-pub(crate) struct GateOutputArgs {
-    /// Emit structured JSON output.
-    #[usage(long)]
-    pub(crate) json: bool,
-}
-
-/// Arguments for `deslop gate`.
-#[derive(Debug, Args)]
-pub(crate) struct GateArgs {
-    /// Target repository directory (default: current directory `.`).
-    #[usage(long, default = ".")]
-    pub(crate) cwd: PathBuf,
-    /// Verification phase: `pre-commit`, `post-build` (default), or `pre-pr`.
-    #[usage(long, default = "post-build")]
-    pub(crate) phase: String,
-    /// Fail (exit 2) on warnings or degraded steps when optional tools are missing.
-    #[usage(long)]
-    pub(crate) strict: bool,
-    /// Fail (exit 2) if the resulting receipt is TAINTED.
-    #[usage(long)]
-    pub(crate) require_untainted: bool,
-    /// Stop running later build steps after the first failing step.
-    #[usage(long)]
-    pub(crate) fail_fast: bool,
-    /// Filter language pack: `rust`, `go`, `typescript` (`ts`), or `wire`.
-    #[usage(long)]
-    pub(crate) lang: Option<String>,
-    /// Comma-separated step names to skip (always marks receipt TAINTED).
-    #[usage(long, delimiter = ',')]
-    pub(crate) skip: Vec<String>,
-    /// Write receipt JSON atomically (defaults to `.deslop/receipt.json` when bare `--receipt` is given).
-    #[usage(long)]
-    pub(crate) receipt: Option<String>,
-    /// Output encoding flag (`--json`).
+    /// Grouping, filtering, verbosity, and output-shaping flags.
     #[usage(flatten)]
-    pub(crate) out: GateOutputArgs,
+    pub(crate) triage: CheckTriageArgs,
 }
 
 /// Emits the portable Usage KDL CLI specification generated by `usage-rs`.
@@ -253,7 +258,14 @@ fn convert_command(sub: CliCommand) -> Result<Command, String> {
                 CliOutput::Human
             },
         }),
-        CliCommand::Check(a) => convert_check(a),
+        CliCommand::Check(a) => convert_check(*a),
+        CliCommand::PreCommit(a) => convert_pre_commit(a),
+        CliCommand::PostBuild(a) => convert_lifecycle_gate(a, Phase::PostBuild),
+        CliCommand::PrePr(a) => convert_lifecycle_gate(a, Phase::PrePr),
+        CliCommand::Status(a) => convert_status(a),
+        CliCommand::Plan(a) => convert_plan(a),
+        CliCommand::Rules(a) => convert_rules(a),
+        CliCommand::Waivers(a) => Ok(convert_waivers(a)),
         CliCommand::Gate(a) => convert_gate(a),
         CliCommand::Inspect(a) => convert_inspect(a),
         CliCommand::Waive(a) => convert_waive(a),
@@ -300,27 +312,39 @@ fn convert_check(a: CheckArgs) -> Result<Command, String> {
         None => None,
     };
     let format = if let Some(raw) = a.format {
-        match raw.to_ascii_lowercase().as_str() {
-            "human" => OutputFormat::Human,
-            "json" => OutputFormat::Json,
-            "sarif" => OutputFormat::Sarif,
-            "github" => OutputFormat::Github,
-            other => {
-                return Err(format!(
-                    "Unknown output format '{other}' for `--format`. Expected one of: human, json, sarif, github."
-                ));
-            }
-        }
+        core_receipt::render_opts::parse_output_format(&raw).ok_or_else(|| {
+            format!(
+                "Unknown output format '{raw}' for `--format`. Expected: human, json, jsonl, md, tsv, compact, sarif, github."
+            )
+        })?
     } else if a.format_flags.json {
         OutputFormat::Json
+    } else if a.format_flags.agent.jsonl {
+        OutputFormat::Jsonl
+    } else if a.format_flags.agent.md {
+        OutputFormat::Markdown
+    } else if a.format_flags.agent.tsv {
+        OutputFormat::Tsv
+    } else if a.format_flags.out.compact {
+        OutputFormat::Compact
     } else if a.format_flags.sarif {
         OutputFormat::Sarif
     } else if a.format_flags.github {
         OutputFormat::Github
+    } else if let Some(ext) = a
+        .format_flags
+        .out
+        .out_file
+        .as_deref()
+        .and_then(|p| p.extension())
+        .and_then(OsStr::to_str)
+    {
+        core_receipt::render_opts::parse_output_format(ext).unwrap_or(OutputFormat::Human)
     } else {
         OutputFormat::Human
     };
 
+    let (filter, render) = convert_check_triage(a.triage)?;
     Ok(Command::Check {
         root: a.cwd,
         scope: if a.changed {
@@ -335,59 +359,38 @@ fn convert_check(a: CheckArgs) -> Result<Command, String> {
         },
         lang,
         format,
+        out_file: a.format_flags.out.out_file,
+        filter: Box::new(filter),
+        render,
     })
 }
 
-fn convert_gate(a: GateArgs) -> Result<Command, String> {
-    let phase = match Phase::parse(&a.phase) {
-        Some(Phase::Init) | None => {
-            return Err(format!(
-                "Unknown or unsupported phase '{}' for `deslop gate --phase`. Expected: pre-commit, post-build, or pre-pr. (Use `deslop doctor` or `deslop init` for init-phase checks.)",
-                a.phase
-            ));
-        }
-        Some(p) => p,
-    };
-    let lang = match a.lang {
-        Some(raw) => Some(Lang::parse(&raw).ok_or_else(|| {
-            format!(
-                "Unknown language '{raw}' for `--lang`. Supported: rust, go, typescript, ts, wire."
-            )
-        })?),
-        None => None,
-    };
-    let skip = a
-        .skip
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
+#[cfg(test)]
+mod usage_contract_tests {
+    use usage_rs::test::{self as harness, Page};
 
-    Ok(Command::Gate {
-        root: a.cwd,
-        phase,
-        strict: if a.strict {
-            StrictMode::Strict
-        } else {
-            StrictMode::Standard
-        },
-        taint: if a.require_untainted {
-            TaintPolicy::Reject
-        } else {
-            TaintPolicy::Allow
-        },
-        fail_fast: if a.fail_fast {
-            FailFastMode::StopOnFailure
-        } else {
-            FailFastMode::RunAll
-        },
-        lang,
-        skip,
-        receipt: a.receipt,
-        output: if a.out.json {
-            CliOutput::Json
-        } else {
-            CliOutput::Human
-        },
-    })
+    use super::DeslopCli;
+
+    #[test]
+    fn usage_spec_exposes_subcommands_completions_and_rejects_unknown_flags() {
+        let cands = harness::candidates(DeslopCli::spec(), "deslop ch");
+        assert!(cands.iter().any(|c| c == "check"));
+
+        let lang_cands = harness::candidates(DeslopCli::spec(), "deslop check --lang ");
+        assert!(lang_cands.iter().any(|c| c == "rust"));
+        assert!(lang_cands.iter().any(|c| c == "typescript"));
+
+        let kdl = DeslopCli::to_kdl();
+        assert!(kdl.contains("effect"));
+        assert!(kdl.contains("post-build"));
+
+        let ai_help = harness::help(DeslopCli::spec(), &["ai"], Page::Long);
+        assert!(ai_help.contains("crate-context"));
+        assert!(ai_help.contains("hooks"));
+
+        let words = harness::argv(["check", "--definitely-unknown-flag"]);
+        let err =
+            harness::parse(DeslopCli::spec(), &words.words(), DeslopCli::parse_from).unwrap_err();
+        assert!(err.contains("unknown") || err.contains("definitely-unknown-flag"));
+    }
 }

@@ -90,9 +90,10 @@ FLAGS
   --json        Emit machine-readable JSON instead of human text
 
 WHAT IT CHECKS
-  Probes Rust (rustc, cargo, rustfmt, clippy, cargo-deny, cargo-shear/machete, deslop-please,
+  Probes Rust (rustc, cargo, rustfmt, clippy, cargo-deny, cargo-audit, cargo-geiger,
+  cargo-llvm-cov, cargo-careful, cargo-mutants, cargo-anneal, cargo-hakari, cargo-vet, cargo-shear/machete, deslop-please,
   deslopfy, rust-analyzer, mr-boxington (mbx) build cache, kache/sccache/worktree
-  target conflicts, missing RUSTC_WRAPPER binaries), mise, tokensave semantic code graph, anti-slop,
+  target conflicts, missing RUSTC_WRAPPER binaries), mise, tokensave semantic code graph, anti-slop, rust-anything, fast-anything,
   Go (go, golangci-lint, go-arch-lint, govulncheck), and TypeScript (bun, node, tsc,
   oxlint, biome, knip).
 
@@ -149,6 +150,8 @@ FLAGS
   --fail-fast        Stop running later build steps after the first failing step
   --skip <csv>       Comma-separated step names to skip (for example `rust_deny,rust_machete`;
                      run `deslop gate` once to see exact step names). Always marks receipt TAINTED.
+  --with <csv>       Comma-separated deep Rust tools to run (`audit`, `geiger`, `llvm-cov`,
+                     `careful`, `mutants`, `anneal`, `hakari`, `vet`, `rust-anything`, `fast-anything`, or `all`; also configurable via `rust_deep_checks` in deslop.toml)
   --receipt [path]   Write receipt JSON atomically (defaults to .deslop/receipt.json when flag is given)
   --lang <l>         Filter language pack: rust, go, typescript (ts), or wire (default: auto-detect)
   --cwd <dir>        Target repository directory (default: current directory '.')
