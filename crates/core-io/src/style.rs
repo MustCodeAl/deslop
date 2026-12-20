@@ -17,6 +17,10 @@ pub enum Tone {
     GreenBold,
     Yellow,
     YellowBold,
+    Blue,
+    BlueBold,
+    Magenta,
+    MagentaBold,
     Cyan,
     CyanBold,
 }
@@ -32,6 +36,10 @@ impl Tone {
             Self::GreenBold => "1;32",
             Self::Yellow => "33",
             Self::YellowBold => "1;33",
+            Self::Blue => "34",
+            Self::BlueBold => "1;34",
+            Self::Magenta => "35",
+            Self::MagentaBold => "1;35",
             Self::Cyan => "36",
             Self::CyanBold => "1;36",
         }

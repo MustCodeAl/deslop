@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::custom_rule::{RawCustomRule, parse_custom_rules};
 use crate::types::{DefaultFeaturesMode, Lang, RepoConfig, RustFeatureSelection};
 
-const ALLOWED_KEYS: &str = "languages, max_prod_file_lines, max_prod_file_lines_by_lang, layer_order, crate_order, ts_layer_order, ts_tla_specs, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features, custom_rules";
+const ALLOWED_KEYS: &str = "languages, max_prod_file_lines, max_prod_file_lines_by_lang, layer_order, crate_order, ts_layer_order, ts_tla_specs, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features, rust_deep_checks, rust_min_coverage_lines, custom_rules";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -28,6 +28,8 @@ struct RawRepoConfig {
     rust_features: Vec<String>,
     rust_all_features: bool,
     rust_no_default_features: bool,
+    rust_deep_checks: Vec<String>,
+    rust_min_coverage_lines: Option<u8>,
     custom_rules: Vec<RawCustomRule>,
 }
 
@@ -71,6 +73,8 @@ pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
     cfg.wire_dto_types = std::mem::take(&mut parsed.wire_dto_types);
     cfg.wire_client_dirs = std::mem::take(&mut parsed.wire_client_dirs);
     cfg.rust_feature_selection = build_feature_selection(&mut parsed)?;
+    cfg.rust_deep_checks = parse_rust_deep_checks(&parsed.rust_deep_checks)?;
+    cfg.rust_min_coverage_lines = validate_min_coverage_lines(parsed.rust_min_coverage_lines)?;
     cfg.custom_rules = parse_custom_rules(std::mem::take(&mut parsed.custom_rules))?;
 
     Ok(cfg)
@@ -144,6 +148,68 @@ fn build_feature_selection(parsed: &mut RawRepoConfig) -> Result<RustFeatureSele
     } else {
         Ok(RustFeatureSelection::Default)
     }
+}
+
+fn parse_rust_deep_checks(items: &[String]) -> Result<Vec<String>, String> {
+    const ALL: &[&str] = &[
+        "audit",
+        "geiger",
+        "llvm-cov",
+        "careful",
+        "mutants",
+        "anneal",
+        "hakari",
+        "vet",
+        "rust-anything",
+        "fast-anything",
+    ];
+    let mut out = Vec::new();
+    for raw in items {
+        let norm = raw.trim().to_ascii_lowercase();
+        if norm == "all" {
+            for &name in ALL {
+                if !out.iter().any(|existing| existing == name) {
+                    out.push(name.to_string());
+                }
+            }
+            continue;
+        }
+        let canonical = match norm.as_str() {
+            "audit" | "cargo-audit" | "rust_audit" => "audit",
+            "geiger" | "cargo-geiger" | "rust_geiger" => "geiger",
+            "llvm-cov" | "llvm_cov" | "cargo-llvm-cov" | "rust_llvm_cov" | "cov" | "coverage" => {
+                "llvm-cov"
+            }
+            "careful" | "cargo-careful" | "rust_careful" => "careful",
+            "mutants" | "cargo-mutants" | "rust_mutants" => "mutants",
+            "anneal" | "cargo-anneal" | "rust_anneal" => "anneal",
+            "hakari" | "cargo-hakari" | "cargo_hakari" | "rust_hakari" => "hakari",
+            "vet" | "cargo-vet" | "rust_vet" => "vet",
+            "rust-anything" | "rust_anything" => "rust-anything",
+            "fast-anything" | "fast_anything" => "fast-anything",
+            _ => {
+                return Err(format!(
+                    "Invalid deslop.toml: unknown entry '{raw}' in `rust_deep_checks`. Supported values: audit, geiger, llvm-cov, careful, mutants, anneal, hakari, vet, rust-anything, fast-anything, all."
+                ));
+            }
+        };
+        if !out.iter().any(|existing| existing == canonical) {
+            out.push(canonical.to_string());
+        }
+    }
+    Ok(out)
+}
+
+fn validate_min_coverage_lines(val: Option<u8>) -> Result<Option<u8>, String> {
+    let Some(pct) = val else {
+        return Ok(None);
+    };
+    if !(1..=100).contains(&pct) {
+        return Err(format!(
+            "Invalid deslop.toml: `rust_min_coverage_lines` must be between 1 and 100 (got {pct})."
+        ));
+    }
+    Ok(Some(pct))
 }
 
 #[cfg(test)]
@@ -304,5 +370,30 @@ fix = "Route behavior through capabilities or live catalog configuration."
         )
         .unwrap_err();
         assert!(empty_pat.contains("forbid_any"), "got: {empty_pat}");
+    }
+
+    #[test]
+    fn parses_rust_deep_checks_and_coverage_threshold() {
+        let cfg = parse_repo_config(
+            r#"
+rust_deep_checks = ["cargo-audit", "geiger", "cov", "careful", "mutants"]
+rust_min_coverage_lines = 80
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.rust_deep_checks,
+            vec!["audit", "geiger", "llvm-cov", "careful", "mutants"]
+        );
+        assert_eq!(cfg.rust_min_coverage_lines, Some(80));
+
+        let all = parse_repo_config("rust_deep_checks = [\"all\"]\n").unwrap();
+        assert_eq!(all.rust_deep_checks.len(), 10);
+
+        let bad_tool = parse_repo_config("rust_deep_checks = [\"bogus\"]\n").unwrap_err();
+        assert!(bad_tool.contains("rust_deep_checks"), "got: {bad_tool}");
+
+        let bad_cov = parse_repo_config("rust_min_coverage_lines = 101\n").unwrap_err();
+        assert!(bad_cov.contains("1 and 100"), "got: {bad_cov}");
     }
 }

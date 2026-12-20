@@ -6,14 +6,37 @@ use core_contract::types::{
 use core_io::{Style, Tone, sanitize_terminal_text};
 use serde_json::{Value, json};
 
+use crate::batch_hints::{
+    batch_hints_to_json, build_batch_hints, file_summaries_to_json, summarize_by_file,
+};
+use crate::concurrency::build_concurrency_plan_json;
 use crate::diff::ReceiptDiff;
+use crate::organize::{build_facets_summary_json, build_organized_json};
+use crate::render_opts::{RenderOptions, finding_to_json, score_colored, shape_top_level_json};
 
 /// Formats `deslop check` findings and summary into Human, JSON, SARIF 2.1.0, or GitHub Annotations.
 #[must_use]
 pub fn render_check(findings: &[Finding], summary: &AuditSummary, format: OutputFormat) -> String {
+    render_check_with_options(findings, summary, format, &RenderOptions::default())
+}
+
+/// Formats `deslop check` findings with explicit grouping, verbosity, and JSON field/section shaping.
+#[must_use]
+pub fn render_check_with_options(
+    findings: &[Finding],
+    summary: &AuditSummary,
+    format: OutputFormat,
+    opts: &RenderOptions,
+) -> String {
     match format {
-        OutputFormat::Human => render_check_human(findings, summary),
-        OutputFormat::Json => render_check_json(findings, summary),
+        OutputFormat::Human => crate::render_human::render_check_human(findings, summary, opts),
+        OutputFormat::Json => render_check_json(findings, summary, opts),
+        OutputFormat::Jsonl => crate::render_formats::render_check_jsonl(findings, summary, opts),
+        OutputFormat::Markdown => {
+            crate::render_formats::render_check_markdown(findings, summary, opts)
+        }
+        OutputFormat::Tsv => crate::render_formats::render_check_tsv(findings, opts),
+        OutputFormat::Compact => crate::render_formats::render_check_compact(findings, summary),
         OutputFormat::Sarif => crate::sarif::render_check_sarif(findings),
         OutputFormat::Github => render_check_github(findings),
     }
@@ -88,13 +111,12 @@ pub fn render_receipt_human(receipt: &VerificationReceipt) -> String {
         style.paint(Tone::Cyan, commit)
     ));
     let score_text = format!("{}/100", receipt.audit.score);
-    let styled_score = if receipt.audit.errors > 0 {
-        style.paint(Tone::RedBold, &score_text)
-    } else if receipt.audit.warnings > 0 {
-        style.paint(Tone::YellowBold, &score_text)
-    } else {
-        style.paint(Tone::GreenBold, &score_text)
-    };
+    let styled_score = score_colored(
+        style,
+        receipt.audit.errors,
+        receipt.audit.warnings,
+        &score_text,
+    );
     out.push_str(&format!(
         "  {} {styled_score} ({} files, {} errors, {} warnings, {} waived)\n",
         style.paint(Tone::Dim, "Audit Score  :"),
@@ -162,98 +184,8 @@ pub fn render_diff_human(diff: &ReceiptDiff) -> String {
     out
 }
 
-fn render_check_human(findings: &[Finding], summary: &AuditSummary) -> String {
-    let style = Style::stdout();
-    let mut out = String::new();
-    if findings.is_empty() {
-        out.push_str(&format!(
-            "{} Scanned {} files in {} ms — 0 errors, 0 warnings, {} waived (score {}/100).\n",
-            style.paint(Tone::GreenBold, "PASS:"),
-            summary.files_scanned,
-            summary.duration_ms,
-            summary.waived_count,
-            style.paint(Tone::Bold, &summary.score.to_string())
-        ));
-        return out;
-    }
-
-    for f in findings {
-        let sev = match f.severity {
-            Severity::Error => style.paint(Tone::RedBold, "[ERROR]"),
-            Severity::Warning => style.paint(Tone::YellowBold, "[WARN ]"),
-        };
-        let loc = style.paint(Tone::Cyan, &format!("{}:{}", f.file, f.line));
-        out.push_str(&format!(
-            "{sev} {} at {loc}\n",
-            style.paint(Tone::Bold, &f.rule_id)
-        ));
-        out.push_str(&format!(
-            "  {} {}\n",
-            style.paint(Tone::Dim, "What:"),
-            sanitize_terminal_text(&f.what)
-        ));
-        out.push_str(&format!(
-            "  {} {}\n",
-            style.paint(Tone::Dim, "Why :"),
-            sanitize_terminal_text(&f.why)
-        ));
-        out.push_str(&format!(
-            "  {} {}\n",
-            style.paint(Tone::CyanBold, "Fix :"),
-            sanitize_terminal_text(&f.fix)
-        ));
-        if !f.snippet.trim().is_empty() {
-            out.push_str(&format!(
-                "  {} {}\n",
-                style.paint(Tone::Dim, "Code:"),
-                style.paint(Tone::Dim, &sanitize_terminal_text(f.snippet.trim()))
-            ));
-        }
-        out.push('\n');
-    }
-
-    let summary_label = if summary.errors > 0 {
-        style.paint(Tone::RedBold, "Summary:")
-    } else {
-        style.paint(Tone::YellowBold, "Summary:")
-    };
-    out.push_str(&format!(
-        "{summary_label} {} error(s), {} warning(s), {} waived, {} stale waiver(s) across {} files in {} ms (score {}/100).\n",
-        summary.errors,
-        summary.warnings,
-        summary.waived_count,
-        summary.stale_waivers,
-        summary.files_scanned,
-        summary.duration_ms,
-        summary.score
-    ));
-    if summary.errors > 0 || summary.warnings > 0 {
-        out.push_str(&format!(
-            "{} Fix each finding using its 'Fix' line. For genuinely unavoidable static rule exceptions (never expired/invalid waivers), record a temporary waiver with `deslop waive <RULE_ID> --reason \"<concrete invariant >= 12 chars>\"` (note: active waivers mark receipts TAINTED).\n",
-            style.paint(Tone::Bold, "Next step:")
-        ));
-    }
-    out
-}
-
-fn render_check_json(findings: &[Finding], summary: &AuditSummary) -> String {
-    let finding_vals: Vec<Value> = findings
-        .iter()
-        .map(|f| {
-            json!({
-                "rule_id": f.rule_id,
-                "lang": f.lang.as_str(),
-                "layer": f.layer.as_str(),
-                "severity": f.severity.as_str(),
-                "file": f.file,
-                "line": f.line,
-                "what": f.what,
-                "why": f.why,
-                "fix": f.fix,
-                "snippet": f.snippet,
-            })
-        })
-        .collect();
+fn render_check_json(findings: &[Finding], summary: &AuditSummary, opts: &RenderOptions) -> String {
+    let finding_vals: Vec<Value> = findings.iter().map(|f| finding_to_json(f, opts)).collect();
 
     let root = json!({
         "summary": {
@@ -265,9 +197,15 @@ fn render_check_json(findings: &[Finding], summary: &AuditSummary) -> String {
             "score": summary.score,
             "duration_ms": summary.duration_ms,
         },
+        "facets": build_facets_summary_json(findings),
+        "organized": build_organized_json(findings, opts.group_by),
+        "by_file": file_summaries_to_json(&summarize_by_file(findings)),
+        "batch_hints": batch_hints_to_json(&build_batch_hints(findings)),
+        "concurrency_plan": build_concurrency_plan_json(findings),
         "findings": finding_vals,
     });
-    format!("{root:#}\n")
+    let shaped = shape_top_level_json(root, opts);
+    format!("{shaped:#}\n")
 }
 
 fn receipt_trust_badge(receipt: &VerificationReceipt) -> &'static str {

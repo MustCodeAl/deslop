@@ -49,6 +49,46 @@ run = "cargo clippy --workspace --all-targets -- -D warnings"
 description = "Verify dependency licenses, advisories, and bans via cargo-deny"
 run = "cargo deny check"
 
+[tasks.audit]
+description = "Check Cargo.lock for RustSec security advisories via cargo-audit"
+run = "cargo audit"
+
+[tasks.geiger]
+description = "Audit unsafe Rust code usage across workspace and dependencies via cargo-geiger"
+run = "cargo geiger --all-targets"
+
+[tasks.cov]
+description = "Measure workspace line/region coverage summary via cargo-llvm-cov"
+run = "cargo llvm-cov --workspace --summary-only"
+
+[tasks.careful]
+description = "Run workspace tests with extra std debug and UB checks via cargo-careful"
+run = "cargo careful test --workspace"
+
+[tasks.mutants]
+description = "Run mutation testing across the workspace via cargo-mutants"
+run = "cargo mutants --workspace --no-times"
+
+[tasks.anneal]
+description = "Verify Lean 4 formal contracts and unsafe Rust obligations via cargo-anneal"
+run = "cargo anneal verify"
+
+[tasks.hakari]
+description = "Verify workspace-hack feature unification via cargo-hakari"
+run = "cargo hakari verify"
+
+[tasks.vet]
+description = "Verify third-party supply-chain crate audits via cargo-vet"
+run = "cargo vet --locked"
+
+[tasks."rust-anything"]
+description = "Check incremental Rust port obligations and replay contracts via rust-anything"
+run = "rust-anything obligations . --check"
+
+[tasks."fast-anything"]
+description = "Verify enabled performance optimizations and benchmarks via fast-anything"
+run = "fast-anything check"
+
 [tasks.test]
 description = "Run the full Rust workspace test suite (prefers cargo-nextest when installed)"
 alias = "t"
@@ -89,6 +129,14 @@ run = "cargo run --quiet --bin deslop -- ai sync --check"
 [tasks."deslop:mcp-install"]
 description = "Install the deslop MCP server config for all supported agent providers"
 run = "cargo run --quiet --bin deslop -- mcp install --provider all"
+
+[tasks."deslop:crate-context"]
+description = "Generate offline .deslop/crate-context.md with edition, lints, crate graph, and features"
+run = "cargo run --quiet --bin deslop -- ai crate-context --write"
+
+[tasks."agy:validate"]
+description = "Validate the bundled Google Antigravity plugin manifest, hooks, rules, and MCP config"
+run = "agy plugin validate ."
 
 # --- Composite Workflows ---
 
