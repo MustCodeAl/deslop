@@ -34,9 +34,9 @@ deslop mcp print --client all
 deslop mcp print --client antigravity --with-tokensave
 ```
 
-## 2. Exposed MCP Tools (9 Read/Verify Tools)
+## 2. Exposed MCP Tools (14 Verification, Architecture & Setup Tools)
 
-All MCP tools are strictly read/verify operations. Waivers (`deslop waive`) remain human-only in the CLI so an agent cannot silently waive its own findings.
+Mutating setup tools (`deslop_init`, `deslop_hooks_install`) default to dry-run previews (`apply: false`). Waivers (`deslop waive`) remain strictly human-only in the CLI so an agent cannot silently waive its own findings.
 
 | Tool Name | Purpose |
 |---|---|
@@ -49,6 +49,11 @@ All MCP tools are strictly read/verify operations. Waivers (`deslop waive`) rema
 | `deslop_review_copy` | Builds the blind third-party copy-clarity review packet. |
 | `deslop_selftest` | Runs planted-defect self-verification proving rules catch real bugs. |
 | `deslop_crate_context` | Emits offline project crate context or inspects a cached `$CARGO_HOME` crate's `pub` API. |
+| `deslop_dsm` | Renders the workspace Dependency Structure Matrix (DSM), crate coupling metrics, and upper-triangular DAG violations. |
+| `deslop_timings` | Parses `cargo build --timings` HTML reports to rank slowest crates and duplicate versions. |
+| `deslop_rules` | Searches/lists the deterministic rule catalog by language or keyword with exact rule IDs and fixes. |
+| `deslop_init` | Previews (dry-run by default) or applies starter guardrails, `mise.mbx.toml`, and project config. |
+| `deslop_hooks_install` | Previews (dry-run by default) or installs verification hooks for Claude Code, Codex, Cursor, Antigravity, Git, or all clients. |
 
 ## 3. Guided MCP Prompts (5 Prompts)
 

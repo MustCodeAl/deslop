@@ -6,6 +6,9 @@ pub const PRINCIPLES_MD: &str = include_str!("../../../ai/principles.md");
 /// Blinded A/B evaluation rubric.
 pub const EVAL_RUBRIC_MD: &str = include_str!("../../../ai/eval-rubric.md");
 
+/// Interactive HTML dashboard UI for the Google Antigravity plugin.
+pub const ANTIGRAVITY_DASHBOARD_HTML: &str = include_str!("../../../ai/ui/deslop-dashboard.html");
+
 /// Embedded skill asset emitted into all supported agent harnesses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SkillAsset {
@@ -81,7 +84,13 @@ pub const SKILLS: &[SkillAsset] = &[
 ];
 
 /// Canonical independent agent definitions.
-pub const AGENTS: &[AgentAsset] = &[AgentAsset {
-    slug: "copy-clarity-reviewer",
-    markdown: include_str!("../../../ai/agents/copy-clarity-reviewer.md"),
-}];
+pub const AGENTS: &[AgentAsset] = &[
+    AgentAsset {
+        slug: "copy-clarity-reviewer",
+        markdown: include_str!("../../../ai/agents/copy-clarity-reviewer.md"),
+    },
+    AgentAsset {
+        slug: "deslop-verifier",
+        markdown: include_str!("../../../ai/agents/deslop-verifier.md"),
+    },
+];

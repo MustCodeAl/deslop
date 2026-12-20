@@ -1,6 +1,6 @@
 {
   "agents": "./agents/",
-  "description": "Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
+  "description": "Lean static checks, architectural layering, and honest verification receipts for Rust, Go, and TypeScript.",
   "displayName": "deslop",
   "hooks": "./.codex/hooks.json",
   "keywords": [
@@ -9,7 +9,9 @@
     "go",
     "typescript",
     "verification",
-    "antigravity"
+    "linting",
+    "mcp",
+    "receipts"
   ],
   "license": "MIT",
   "mcpServers": "./.mcp.json",

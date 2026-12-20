@@ -1,0 +1,1824 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>deslop — Antigravity Workbench</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --canvas: #111214;
+      --panel: #17191c;
+      --panel-hover: #1d2025;
+      --recessed: #0d0e10;
+      --line: rgba(255, 255, 255, 0.10);
+      --line-strong: rgba(255, 255, 255, 0.20);
+      --ink: #eceef2;
+      --ink-soft: #b3b9c4;
+      --ink-muted: #7c8492;
+      --accent: #e05a2b;
+      --accent-ink: #ffffff;
+      --accent-tint: rgba(224, 90, 43, 0.14);
+      --pass: #22c55e;
+      --pass-tint: rgba(34, 197, 94, 0.12);
+      --warn: #eab308;
+      --warn-tint: rgba(234, 179, 8, 0.13);
+      --err: #f43f5e;
+      --err-tint: rgba(244, 63, 94, 0.13);
+      --r: 6px;
+      --r-sm: 3px;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --canvas: #f5f5f2;
+      --panel: #ffffff;
+      --panel-hover: #f0f0ec;
+      --recessed: #ecece8;
+      --line: rgba(17, 18, 20, 0.12);
+      --line-strong: rgba(17, 18, 20, 0.24);
+      --ink: #141518;
+      --ink-soft: #3c4049;
+      --ink-muted: #666c78;
+      --accent: #c8471c;
+      --accent-ink: #ffffff;
+      --accent-tint: rgba(200, 71, 28, 0.10);
+      --pass: #15803d;
+      --pass-tint: rgba(21, 128, 61, 0.10);
+      --warn: #b45309;
+      --warn-tint: rgba(180, 83, 9, 0.11);
+      --err: #be123c;
+      --err-tint: rgba(190, 18, 60, 0.10);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: var(--sans);
+      font-size: 13.5px;
+      line-height: 1.5;
+      background: var(--canvas);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* App Shell */
+    .shell {
+      display: grid;
+      grid-template-columns: 224px 1fr;
+      min-height: 100vh;
+    }
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: 1fr; }
+    }
+
+    /* Sidebar Navigation */
+    .rail {
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      padding: 14px 10px;
+      gap: 14px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+    }
+    @media (max-width: 860px) {
+      .rail {
+        position: static;
+        height: auto;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+        padding: 10px 12px;
+        gap: 10px;
+      }
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px;
+    }
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+    }
+    .brand-mark {
+      width: 20px;
+      height: 20px;
+      border-radius: var(--r-sm);
+      background: var(--accent);
+      color: var(--accent-ink);
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .ver {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .nav-group { display: grid; gap: 2px; }
+    @media (max-width: 860px) {
+      .nav-group { display: flex; flex-wrap: wrap; gap: 4px; }
+    }
+    .nav-label {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      padding: 6px 8px 3px;
+      font-weight: 600;
+    }
+    @media (max-width: 860px) { .nav-label { display: none; } }
+
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: var(--r);
+      padding: 7px 9px;
+      color: var(--ink-soft);
+      font-size: 13px;
+      font-weight: 500;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    @media (max-width: 860px) { .nav-btn { width: auto; padding: 6px 10px; } }
+    .nav-btn:hover { background: var(--panel-hover); color: var(--ink); }
+    .nav-btn.active {
+      background: var(--accent-tint);
+      border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .nav-count {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .nav-btn.active .nav-count { color: var(--accent); }
+
+    .rail-foot {
+      margin-top: auto;
+      border-top: 1px solid var(--line);
+      padding-top: 10px;
+      display: grid;
+      gap: 6px;
+    }
+    @media (max-width: 860px) { .rail-foot { display: none; } }
+    .source-line {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      padding: 0 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ink-muted);
+      flex-shrink: 0;
+    }
+    .dot.live { background: var(--pass); }
+
+    /* Workspace Main Area */
+    .workspace {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .header-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 20px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+      flex-wrap: wrap;
+    }
+    .header-title {
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Buttons & Inputs */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r);
+      padding: 6px 11px;
+      font-size: 12.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 140ms ease-out, border-color 140ms ease-out, transform 100ms ease-out;
+    }
+    .btn:hover { background: var(--panel-hover); border-color: var(--ink-muted); }
+    .btn:active { transform: scale(0.98); }
+    .btn.primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+    .btn.primary:hover { filter: brightness(1.08); }
+    .btn.sm { padding: 4px 8px; font-size: 11.5px; }
+    .btn.ghost { background: transparent; border-color: transparent; color: var(--ink-soft); }
+    .btn.ghost:hover { background: var(--panel-hover); color: var(--ink); }
+
+    input[type="text"], input[type="search"], input[type="number"], input[type="date"], select, textarea {
+      background: var(--recessed);
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r);
+      padding: 6px 10px;
+      font-size: 12.5px;
+      font-family: inherit;
+    }
+    textarea { font-family: var(--mono); font-size: 12px; resize: vertical; }
+
+    /* Telemetry Strip (flat hairline cells, tabular-nums) */
+    .metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+      font-variant-numeric: tabular-nums;
+    }
+    @media (max-width: 960px) {
+      .metrics-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .metric {
+      padding: 10px 16px;
+      border-right: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+    .metric:last-child { border-right: 0; }
+    .metric-k {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+      font-weight: 600;
+    }
+    .metric-v {
+      font-family: var(--mono);
+      font-size: 18px;
+      font-weight: 700;
+      margin-top: 2px;
+    }
+    .c-err { color: var(--err); }
+    .c-warn { color: var(--warn); }
+    .c-pass { color: var(--pass); }
+
+    /* View Content */
+    .stage {
+      padding: 18px 20px 44px;
+      max-width: 1120px;
+      width: 100%;
+      display: grid;
+      gap: 14px;
+    }
+
+    /* Status tags (sharp 3px radius, not pills) */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: var(--r-sm);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .tag.err { background: var(--err-tint); color: var(--err); }
+    .tag.warn { background: var(--warn-tint); color: var(--warn); }
+    .tag.pass { background: var(--pass-tint); color: var(--pass); }
+    .tag.neutral { background: var(--recessed); color: var(--ink-soft); border: 1px solid var(--line); }
+
+    /* Unified Filter Bar */
+    .filter-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .filter-bar input[type="search"] { flex: 1; min-width: 210px; }
+
+    /* Panels */
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      overflow: hidden;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--recessed);
+      flex-wrap: wrap;
+    }
+    .panel-body { padding: 14px; }
+
+    /* Findings Table/List */
+    .finding-row {
+      display: grid;
+      gap: 6px;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--line);
+      border-left: 3px solid transparent;
+    }
+    .finding-row.sev-error { border-left-color: var(--err); }
+    .finding-row.sev-warning { border-left-color: var(--warn); }
+    .progress-bar { height: 3px; background: var(--recessed); width: 100%; }
+    .progress-fill { height: 100%; background: var(--pass); transition: width 160ms ease-out; }
+    .finding-row:last-child { border-bottom: 0; }
+    .finding-row.done { opacity: 0.48; }
+    .finding-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .finding-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .finding-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .fix-note {
+      font-size: 12.5px;
+      color: var(--ink-soft);
+      padding-left: 10px;
+      border-left: 2px solid var(--pass);
+    }
+
+    /* Split Grids */
+    .split-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 920px) { .split-2 { grid-template-columns: 1fr; } }
+
+    .form-grid {
+      display: grid;
+      gap: 10px;
+    }
+    .field {
+      display: grid;
+      gap: 4px;
+    }
+    .field label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-soft);
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .check-row:last-child { border-bottom: 0; }
+    .check-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .check-label input { accent-color: var(--accent); width: 15px; height: 15px; }
+
+    pre {
+      margin: 0;
+      padding: 13px 14px;
+      background: var(--recessed);
+      color: var(--ink-soft);
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+      overflow-x: auto;
+      max-height: 460px;
+    }
+
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--ink-muted); font-size: 12px; }
+
+    /* Elevated overlays only (R-12) */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      place-items: center;
+      padding: 16px;
+    }
+    .modal-bg.open { display: grid; }
+    .modal {
+      width: 100%;
+      max-width: 620px;
+      background: var(--panel);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 80;
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      border-left: 3px solid var(--accent);
+      border-radius: var(--r);
+      padding: 9px 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      transform: translateY(6px);
+      pointer-events: none;
+      transition: opacity 140ms ease-out, transform 140ms ease-out;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail" aria-label="Workbench navigation">
+      <div class="brand">
+        <div class="brand-left">
+          <span class="brand-mark">ds</span>
+          <span>deslop</span>
+        </div>
+        <span class="ver">v0.2</span>
+      </div>
+
+      <div class="nav-group" role="tablist">
+        <div class="nav-label">Inspect &amp; Fix</div>
+        <button class="nav-btn active" data-view="triage" role="tab"><span>1. Findings &amp; Triage</span><span class="nav-count" id="ncTriage">0</span></button>
+        <button class="nav-btn" data-view="batch" role="tab"><span>2. Batch-Fix Studio</span><span class="nav-count" id="ncBatch">0</span></button>
+        <button class="nav-btn" data-view="diff" role="tab"><span>3. Receipt Diff</span><span class="nav-count" id="ncDiff">Δ</span></button>
+
+        <div class="nav-label">Configure &amp; Run</div>
+        <button class="nav-btn" data-view="waivers" role="tab"><span>4. Waiver Manager</span><span class="nav-count" id="ncWaivers">0</span></button>
+        <button class="nav-btn" data-view="config" role="tab"><span>5. Config, Rules &amp; Hooks</span><span class="nav-count">SYNC</span></button>
+        <button class="nav-btn" data-view="commands" role="tab"><span>6. Command &amp; MCP</span><span class="nav-count">14</span></button>
+        <button class="nav-btn" data-view="doctor" role="tab"><span>7. Doctor &amp; Env</span><span class="nav-count" id="ncDoctor">OK</span></button>
+      </div>
+
+      <div class="rail-foot">
+        <div class="source-line"><span id="srcDot" class="dot"></span><span id="srcLabel">Sample receipt</span></div>
+        <div class="source-line">Shortcuts: <span class="mono">1-7</span> views · <span class="mono">/</span> filter</div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="header-bar">
+        <div class="header-title">
+          <span id="viewHeading">Findings &amp; Triage</span>
+          <span id="verdictTag" class="tag pass">PASS</span>
+        </div>
+        <div class="header-actions">
+          <input id="fileInput" type="file" accept=".json,application/json" hidden />
+          <button id="btnOpenFile" class="btn sm">Open JSON</button>
+          <button id="btnPasteModal" class="btn sm">Paste JSON</button>
+          <button id="btnDemoToggle" class="btn sm">Switch Demo</button>
+          <button id="btnTheme" class="btn sm" aria-label="Toggle color theme">Theme</button>
+        </div>
+      </header>
+
+      <section class="metrics-strip" id="metricsStrip" aria-label="Verification metrics"></section>
+      <div class="progress-bar" aria-hidden="true"><div id="progressFill" class="progress-fill" style="width:0%"></div></div>
+
+      <main class="stage" id="stage"></main>
+    </div>
+  </div>
+
+  <div id="pasteModal" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="pasteTitle">
+    <div class="modal">
+      <div class="panel-head">
+        <strong id="pasteTitle">Load receipt or <code>deslop check --json</code></strong>
+        <button id="btnCloseModal" class="btn sm ghost" aria-label="Close">✕</button>
+      </div>
+      <div class="panel-body form-grid">
+        <textarea id="pasteInput" rows="10" placeholder='{"summary": {"score": 100, "errors": 0, "warnings": 0}, "findings": []}'></textarea>
+        <div id="pasteErr" class="c-err" style="font-size:12px; min-height:16px;"></div>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button id="btnCancelModal" class="btn sm">Cancel</button>
+          <button id="btnLoadPaste" class="btn sm primary">Load JSON</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const DEMO_FAIL = {
+      summary: { files_scanned: 64, errors: 4, warnings: 5, waived_count: 1, stale_waivers: 0, duration_ms: 142, score: 54 },
+      findings: [
+        { rule_id: "RUST_UNWRAP_PROD", lang: "rust", severity: "error", file: "crates/api/src/handler.rs", line: 42, what: "Production .unwrap() panics on unexpected None/Err.", why: "Crashes worker thread on malformed payloads.", fix: "Propagate with `?` or `.ok_or_else(|| ApiError::BadRequest)?`." },
+        { rule_id: "RUST_UNWRAP_PROD", lang: "rust", severity: "error", file: "crates/api/src/handler.rs", line: 87, what: "Production .unwrap() panics on unexpected None/Err.", why: "Crashes worker thread on malformed payloads.", fix: "Propagate with `?` or `.ok_or_else(|| ApiError::BadRequest)?`." },
+        { rule_id: "RUST_UNWRAP_PROD", lang: "rust", severity: "error", file: "crates/api/src/auth.rs", line: 19, what: "Production .unwrap() panics on unexpected None/Err.", why: "Crashes auth middleware when header is missing.", fix: "Return `Err(AuthError::MissingToken)`." },
+        { rule_id: "SEC_SHELL_INJECTION", lang: "rust", severity: "error", file: "crates/worker/src/exec.rs", line: 114, what: "Shell interpolation detected in Command::new(\"sh\").", why: "Allows arbitrary command injection via untrusted paths.", fix: "Invoke binary directly with `Command::new(bin).args([...])`." },
+        { rule_id: "CORE_TODO", lang: "rust", severity: "warning", file: "crates/api/src/auth.rs", line: 64, what: "Unresolved TODO marker in production code.", why: "Leaves unfinished authorization check untracked.", fix: "Implement the check or link a tracked issue." },
+        { rule_id: "TS_CONSOLE_LOG", lang: "typescript", severity: "warning", file: "apps/web/src/client.ts", line: 28, what: "Production console.log left in browser client.", why: "Leaks debug payloads into browser consoles.", fix: "Remove console.log or route through structured logger." },
+        { rule_id: "RUST_FILE_TOO_LONG", lang: "rust", severity: "warning", file: "crates/worker/src/exec.rs", line: 512, what: "Source file exceeds 500-line modularity budget.", why: "Reduces agent context efficiency and reviewability.", fix: "Extract process-spawning helpers into a sibling module." },
+        { rule_id: "TOKENSAVE_Q_FILE_FAN_IN", lang: "rust", severity: "warning", file: "crates/core-io/src/exec.rs", line: 1, what: "File fan-in increased from 8 to 11.", why: "High fan-in can amplify blast radius.", fix: "Verify whether shared core utility fan-in is intentional or waive." },
+        { rule_id: "TOKENSAVE_Q_COMPLEXITY_COGNITIVE", lang: "rust", severity: "warning", file: "crates/cli-app/src/args.rs", line: 233, what: "Cognitive complexity 16 [unmatched rename/move].", why: "Moved function matched as new complexity regression.", fix: "Confirm rename/move diff before refactoring." }
+      ]
+    };
+
+    const DEMO_DOCTOR = {
+      blocking: false,
+      checks: [
+        { name: "rustc", level: "healthy", detail: "rustc 1.88.0-nightly detected on PATH", hint: "" },
+        { name: "cargo", level: "healthy", detail: "cargo + clippy + rustfmt available", hint: "" },
+        { name: "rust-analyzer", level: "healthy", detail: "rust-analyzer LSP available for IDE diagnostics", hint: "" },
+        { name: "rustc_wrapper", level: "healthy", detail: "No conflicting RUSTC_WRAPPER / sccache collision detected", hint: "" },
+        { name: "mise", level: "healthy", detail: "mise task runner found (`mise run ci` ready)", hint: "" },
+        { name: "deslopfy", level: "healthy", detail: "cargo-deslopfy companion available", hint: "" },
+        { name: "deslop-please", level: "healthy", detail: "deslop-please companion available", hint: "" },
+        { name: "cargo-audit", level: "healthy", detail: "RustSec advisory database scanner ready (`deslop pre-pr` auto-runs on Cargo.lock)", hint: "" },
+        { name: "cargo-geiger", level: "degraded", detail: "not installed (unsafe code surface audit)", hint: "cargo install cargo-geiger --locked" },
+        { name: "cargo-llvm-cov", level: "degraded", detail: "not installed (LLVM source-based coverage gate)", hint: "cargo install cargo-llvm-cov --locked && rustup component add llvm-tools-preview" },
+        { name: "cargo-careful", level: "degraded", detail: "not installed (std debug assertions + extra UB checks)", hint: "cargo install cargo-careful --locked && rustup component add rust-src --toolchain nightly" },
+        { name: "cargo-mutants", level: "degraded", detail: "not installed (mutation testing for test-suite strength)", hint: "cargo install cargo-mutants --locked" },
+        { name: "cargo-anneal", level: "degraded", detail: "not installed (Lean 4 formal verification for Rust + unsafe)", hint: "cargo install --locked cargo-anneal && cargo anneal setup" },
+        { name: "cargo-hakari", level: "degraded", detail: "not installed (workspace-hack feature unification check)", hint: "cargo install cargo-hakari --locked" },
+        { name: "cargo-vet", level: "degraded", detail: "not installed (Mozilla supply-chain dependency audit)", hint: "cargo install cargo-vet --locked" },
+        { name: "rust-anything", level: "degraded", detail: "not installed (record/replay incremental Rust porting gate)", hint: "cargo install rust-anything && rust-anything setup" },
+        { name: "fast-anything", level: "degraded", detail: "not installed (profile hotspots & verify speedup/memory patches)", hint: "npm i -g @el4cteo/fast-anything && fast-anything doctor" },
+        { name: "tokensave", level: "degraded", detail: "tokensave not found on PATH (optional quality-diff companion)", hint: "Install tokensave or run `deslop doctor --json` on your local toolchain." },
+        { name: "antislop", level: "degraded", detail: "antislop.md design spec optional companion", hint: "Keep DESIGN.md in sync with `ai/ui/deslop-dashboard.html`." },
+        { name: "git_worktree", level: "healthy", detail: "Git repository detected with clean index check support", hint: "" }
+      ]
+    };
+
+    const DEMO_AFTER = {
+      summary: { files_scanned: 64, errors: 1, warnings: 1, waived_count: 1, stale_waivers: 0, duration_ms: 129, score: 88 },
+      findings: [
+        { rule_id: "SEC_SHELL_INJECTION", severity: "error", file: "crates/worker/src/exec.rs", line: 114, what: "Shell interpolation detected in Command::new(\"sh\").", why: "Allows arbitrary command injection via untrusted paths.", fix: "Invoke binary directly with `Command::new(bin).args([...])`." },
+        { rule_id: "CORE_TODO", severity: "warning", file: "crates/api/src/auth.rs", line: 91, what: "Unresolved TODO marker in production code.", why: "Leaves unfinished authorization check untracked.", fix: "Implement the check or link a tracked issue." }
+      ]
+    };
+
+    const DEMO_PASS = {
+      summary: { files_scanned: 231, errors: 0, warnings: 0, waived_count: 0, stale_waivers: 0, duration_ms: 198, score: 100 },
+      findings: []
+    };
+
+    const MCP_CATALOG = [
+      { name: "deslop_doctor", desc: "Probe toolchains, mbx, mise, deslopfy, tokensave, anti-slop", args: {} },
+      { name: "deslop_check", desc: "Static audit with grouped findings & batch-edit hints", args: { changed: true, strict: true } },
+      { name: "deslop_gate", desc: "Run full phase verification gate & issue receipt", args: { phase: "pre-pr", receipt: true } },
+      { name: "deslop_inspect", desc: "Read latest verification receipt summary", args: {} },
+      { name: "deslop_deps", desc: "Audit Cargo.lock duplicate versions", args: {} },
+      { name: "deslop_ai_sync", desc: "Sync or drift-check canonical ai/ harness files", args: { check: true } },
+      { name: "deslop_review_copy", desc: "Build blinded copy-clarity review packet", args: {} },
+      { name: "deslop_selftest", desc: "Verify defect-catching rules against synthetic bugs", args: {} },
+      { name: "deslop_crate_context", desc: "Generate offline .deslop/crate-context.md or inspect crate API", args: { write: true } },
+      { name: "deslop_dsm", desc: "Compute workspace Dependency Structure Matrix", args: {} },
+      { name: "deslop_timings", desc: "Rank slowest compilation units", args: {} },
+      { name: "deslop_rules", desc: "List active deslop rules and metadata", args: {} },
+      { name: "deslop_init", desc: "Bootstrap deslop.toml and ignore defaults", args: { apply: false } },
+      { name: "deslop_hooks_install", desc: "Install or preview provider lifecycle hooks", args: { provider: "antigravity", dry_run: true } }
+    ];
+
+    function futureDate(days) {
+      const d = new Date(Date.now() + days * 86400000);
+      return d.toISOString().slice(0, 10);
+    }
+
+    const state = {
+      view: "triage",
+      data: DEMO_FAIL,
+      baseline: DEMO_FAIL,
+      currentDiff: DEMO_AFTER,
+      demoIndex: 0,
+      source: { label: "Sample receipt", live: false },
+      query: "",
+      sev: "all",
+      prio: "all",
+      rule: "all",
+      groupBy: "file",
+      toolFilter: "all",
+      certFilter: "all",
+      fpFilter: "all",
+      detailMode: "normal",
+      doctor: DEMO_DOCTOR,
+      doctorFilter: "all",
+      doctorQuery: "",
+      resolvedKeys: new Set(),
+      excludedRules: new Set(),
+      scriptMode: "python",
+      waiverDraft: { rule: "", file: "", reason: "", owner: "", expires: futureDate(30) },
+      waivers: [
+        { rule: "CORE_TODO", file: "crates/api/src/auth.rs", reason: "Tracked in issue #128 for OAuth migration", owner: "alice", expires: futureDate(45) }
+      ],
+      cfg: {
+        strict: true,
+        maxLines: 500,
+        packs: { rust: true, go: true, ts: true },
+        companions: { deslopfy: true, deslopPlease: true, tokensave: true, antislop: true },
+        crateOrder: "core-contract, core-io, core-ratchet, core-receipt, core-scanner, core-runner, pack-rust, ai-harness, mcp-server, cli-app"
+      },
+      hooks: {
+        enabled: true,
+        sessionStart: true,
+        postToolUse: true,
+        postMatcher: "edit_file|write_file|replace_file_content|multi_replace_file_content",
+        stop: true
+      },
+      ruleDoc: {
+        filename: "rules/project-guardrails.md",
+        trigger: "glob",
+        globs: "**/*.rs, **/*.ts, **/*.tsx, **/*.html",
+        description: "Coordinated deslop + anti-slop guardrails",
+        customLine: "Never ship UI changes without verifying contrast, keyboard focus, and zero placebo controls."
+      },
+      cmd: {
+        sub: "check",
+        strict: true,
+        changed: true,
+        json: true,
+        receipt: false,
+        phase: "pre-pr",
+        lang: "all",
+        provider: "antigravity"
+      }
+    };
+
+    const VIEW_TITLES = {
+      triage: "Findings & Triage",
+      batch: "Batch-Fix Studio",
+      diff: "Receipt Diff",
+      waivers: "Waiver Manager",
+      config: "Config, Rules & Hooks",
+      commands: "Command Runner & MCP Tools",
+      doctor: "Doctor & Toolchain Diagnostics"
+    };
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    }
+
+    let toastTimer = null;
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+    }
+
+    async function copy(text, label) {
+      try { await navigator.clipboard.writeText(text); }
+      catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      toast(label || "Copied");
+    }
+
+    function download(name, text) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast(`Saved ${name}`);
+    }
+
+    function dispatchHost(type, payload, fallbackCopyText, label) {
+      try { window.parent.postMessage({ source: "deslop-workbench", type, payload }, "*"); } catch {}
+      if (fallbackCopyText) copy(fallbackCopyText, label);
+      else toast(label || "Sent to Antigravity host");
+    }
+
+    function normalizePayload(raw) {
+      if (raw && raw.structured) return normalizePayload(raw.structured);
+      if (raw && raw.audit && !raw.summary) return { summary: raw.audit, findings: raw.findings || [], batch_hints: raw.batch_hints || null };
+      if (raw && !raw.summary && typeof raw.files_scanned === "number") {
+        return {
+          summary: {
+            files_scanned: raw.files_scanned, errors: raw.errors || 0, warnings: raw.warnings || 0,
+            waived_count: raw.waived_count || 0, stale_waivers: raw.stale_waivers || 0,
+            score: raw.score ?? 100, duration_ms: raw.duration_ms || 0
+          },
+          findings: raw.findings || [], batch_hints: raw.batch_hints || null
+        };
+      }
+      return raw || DEMO_FAIL;
+    }
+
+    function priorityOf(f) {
+      if (f.priority) return { tier: f.priority, rank: Number(f.priority_rank ?? Number(String(f.priority).slice(1))) };
+      const id = f.rule_id || "";
+      if (/^SEC_|UNSAFE|INJECTION|SECRET|EXPIRED_WAIVER/.test(id)) return { tier: "P0", rank: 0 };
+      if (f.severity === "error") return { tier: "P1", rank: 1 };
+      if (/TOO_LONG|CYCLE|SHALLOW|LAYER|CLONE|DEAD|DUP/.test(id)) return { tier: "P2", rank: 2 };
+      return { tier: "P3", rank: 3 };
+    }
+
+    function findingKey(f) { return `${f.rule_id}|${f.file}|${f.line}`; }
+
+    function computeConcurrencyPlan(findings) {
+      const byFile = new Map();
+      const lockRe = /(^|\/)((Cargo\.(toml|lock))|deslop\.toml|package\.json|tsconfig\.json|go\.(mod|sum)|lib\.rs|mod\.rs)$/;
+      for (const f of findings) {
+        const pr = priorityOf(f);
+        if (!byFile.has(f.file)) {
+          byFile.set(f.file, { file: f.file, priority: pr.tier, rank: pr.rank, rules: new Set(), count: 0, structural: false, lock: lockRe.test(f.file) });
+        }
+        const g = byFile.get(f.file);
+        if (pr.rank < g.rank) { g.priority = pr.tier; g.rank = pr.rank; }
+        g.rules.add(f.rule_id);
+        g.count++;
+        if (/TOO_LONG|CYCLE|SHALLOW|LAYER/.test(f.rule_id)) g.structural = true;
+      }
+      const hazards = [], serial = [], parallel = [];
+      for (const w of byFile.values()) {
+        const rules = [...w.rules].sort();
+        if (rules.length >= 2) hazards.push({ kind: "shared_file_contention", severity: "mitigated", file: w.file, reason: `Merged ${rules.length} rules into one exclusive shard` });
+        if (w.lock) hazards.push({ kind: "manifest_or_root_lock", severity: "blocking", file: w.file, reason: "Manifest/root file isolated in serial wave" });
+        if (w.structural) hazards.push({ kind: "structural_refactor_barrier", severity: "blocking", file: w.file, reason: "Structural split isolated in serial wave" });
+        (w.lock || w.structural ? serial : parallel).push({ ...w, rules });
+      }
+      const cmp = (a, b) => a.rank - b.rank || b.count - a.count || a.file.localeCompare(b.file);
+      serial.sort(cmp); parallel.sort(cmp);
+      return { serial, parallel, hazards, maxParallel: parallel.length || (serial.length ? 1 : 0) };
+    }
+
+    function computeHints(findings) {
+      const map = new Map();
+      for (const f of findings) {
+        if (!map.has(f.rule_id)) map.set(f.rule_id, { rule_id: f.rule_id, severity: f.severity, count: 0, fix: f.fix || "", files: new Map() });
+        const g = map.get(f.rule_id);
+        if (f.severity === "error") g.severity = "error";
+        g.count++;
+        if (!g.files.has(f.file)) g.files.set(f.file, []);
+        g.files.get(f.file).push(f.line);
+      }
+      return [...map.values()].map(g => {
+        const targets = [...g.files.entries()].map(([file, lines]) => {
+          const sorted = [...new Set(lines)].sort((a, b) => a - b);
+          return { file, lines: sorted, lines_desc: [...sorted].reverse() };
+        });
+        const strategy = targets.length >= 2 ? "multi-file-batch-script" : (g.count >= 2 ? "single-file-multi-edit" : "targeted-edit");
+        const patch_kind = /TOO_LONG|CYCLE|SHALLOW|LAYER/.test(g.rule_id) ? "structural-split" : (/DBG|CONSOLE|ALLOW_ATTR|TODO/.test(g.rule_id) ? "mechanical-replace" : "contextual-refactor");
+        return { rule_id: g.rule_id, severity: g.severity, count: g.count, strategy, patch_kind, parallel_safe: patch_kind !== "structural-split", fix: g.fix, targets };
+      }).sort((a, b) => (b.severity === "error") - (a.severity === "error") || b.count - a.count);
+    }
+
+    function generateScript(hints, mode) {
+      const active = hints.filter(h => !state.excludedRules.has(h.rule_id));
+      if (!active.length) return "# Select at least one rule group to generate a script.";
+      if (mode === "shell") {
+        return [
+          "#!/usr/bin/env sh",
+          "# Zero-dependency POSIX shell inspector & atomic-safe verification runner",
+          "set -eu",
+          "",
+          ...active.flatMap(h => [
+            `# [${h.severity.toUpperCase()}] ${h.rule_id} (${h.count} hits | ${h.patch_kind} | edit bottom-up)`,
+            `# Fix: ${h.fix}`,
+            ...h.targets.map(t => {
+              const ranges = t.lines.slice(0, 6).map(n => `${Math.max(1, n - 2)},${n + 2}p`).join(";");
+              return `printf '\n=== %s (bottom-up: %s) ===\n' '${t.file}' '${t.lines_desc.join(",")}' && nl -ba '${t.file}' | sed -n '${ranges}'`;
+            }),
+            ""
+          ]),
+          "# Verify strictly after applying edits:",
+          "deslop check --changed --strict"
+        ].join("\n");
+      }
+      if (mode === "node") {
+        return `#!/usr/bin/env node
+// Run with: node deslop_batch_fix.mjs [--apply]
+import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+
+const APPLY = process.argv.includes("--apply");
+const PLAN = ${JSON.stringify(active, null, 2)};
+
+for (const g of PLAN) {
+  console.log(\`[\${g.severity.toUpperCase()}] \${g.rule_id} (\${g.patch_kind}): \${g.fix}\`);
+  for (const t of g.targets) {
+    const lines = fs.readFileSync(t.file, "utf8").split("\n");
+    // Edit in descending line order (lines_desc) so earlier edits never shift later line numbers
+    for (const ln of t.lines_desc) {
+      console.log(\`  \${t.file}:\${ln} -> \${(lines[ln - 1] || "").trim()}\`);
+    }
+    if (APPLY) {
+      const tmp = \`\${t.file}.deslop.tmp\`;
+      fs.writeFileSync(tmp, lines.join("\n"), "utf8");
+      fs.renameSync(tmp, t.file);
+    }
+  }
+}
+execFileSync("deslop", ["check", "--changed", "--strict"], { stdio: "inherit" });
+`;
+      }
+      if (mode === "prompt") {
+        const items = active.map(h => `- **${h.rule_id}** (${h.severity}, ${h.count} hits, \`${h.patch_kind}\`, parallel_safe=${h.parallel_safe}): ${h.fix}\n  Bottom-up targets: ${h.targets.map(t => `\`${t.file}\` (L${t.lines_desc.join(", L")})`).join(" | ")}`).join("\n");
+        return `Resolve these deslop findings using your native multi-edit tool (apply hunks bottom-up per file so line numbers never shift; keep every file <= ${state.cfg.maxLines} lines):\n\n${items}\n\nAfter editing, run: \`deslop check --changed --strict\``;
+      }
+      return `#!/usr/bin/env python3
+"""Run with: python3 deslop_batch_fix.py [--apply]"""
+import json, subprocess, sys
+from pathlib import Path
+
+APPLY = "--apply" in sys.argv
+PLAN = json.loads(r'''${JSON.stringify(active, null, 2)}''')
+
+for g in PLAN:
+    print(f"[{g['severity'].upper()}] {g['rule_id']} ({g['patch_kind']}): {g['fix']}")
+    for t in g["targets"]:
+        p = Path(t["file"])
+        lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
+        # Process bottom-up (lines_desc) so line numbers never shift
+        for ln in t["lines_desc"]:
+            preview = lines[ln - 1].strip() if 1 <= ln <= len(lines) else ""
+            print(f"  {p}:{ln} -> {preview}")
+        if APPLY:
+            tmp = p.with_suffix(p.suffix + ".deslop.tmp")
+            tmp.write_text("".join(lines), encoding="utf-8")
+            tmp.replace(p)
+
+subprocess.run(["deslop", "check", "--changed", "--strict"], check=True)
+`;
+    }
+
+    function buildDeslopToml() {
+      const langs = Object.entries(state.cfg.packs).filter(([, v]) => v).map(([k]) => `"${k}"`).join(", ");
+      const order = state.cfg.crateOrder.split(",").map(s => s.trim()).filter(Boolean).map(s => `  "${s}",`).join("\n");
+      return `[audit]\nstrict = ${state.cfg.strict}\nmax_file_lines = ${state.cfg.maxLines}\nlanguages = [${langs}]\n\n[companions]\ndeslopfy = ${state.cfg.companions.deslopfy}\ndeslop_please = ${state.cfg.companions.deslopPlease}\ntokensave = ${state.cfg.companions.tokensave}\nanti_slop = ${state.cfg.companions.antislop}\n\n[architecture]\ncrate_order = [\n${order}\n]\n`;
+    }
+
+    function buildHooksJson() {
+      const guard = { enabled: state.hooks.enabled };
+      if (state.hooks.sessionStart) guard.SessionStart = [{ type: "command", command: "./scripts/antigravity-hook.sh session-start", timeout: 5 }];
+      if (state.hooks.postToolUse) guard.PostToolUse = [{ matcher: state.hooks.postMatcher || "edit_file|write_file|replace_file_content|multi_replace_file_content", hooks: [{ type: "command", command: "./scripts/antigravity-hook.sh post-edit", timeout: 15 }] }];
+      if (state.hooks.stop) guard.Stop = [{ type: "command", command: "./scripts/antigravity-hook.sh stop", timeout: 30 }];
+      return JSON.stringify({ "deslop-guard": guard }, null, 2);
+    }
+
+    function isWaived(f) {
+      return state.waivers.some(w => w.rule === f.rule_id && (w.file === "*" || w.file === f.file || f.file.endsWith(w.file)));
+    }
+
+    function buildAntigravityRuleMd() {
+      const r = state.ruleDoc;
+      const lines = ["---"];
+      if (r.trigger === "glob") {
+        lines.push("trigger: glob");
+        lines.push(`globs: "${r.globs.trim() || "**/*"}"`);
+      } else {
+        lines.push("trigger: always_on");
+      }
+      lines.push(`description: "${r.description.replace(/"/g, "'")}"`);
+      lines.push("---", "");
+      lines.push(`# ${r.description || "deslop Project Guardrails"}`, "");
+      lines.push(`- Keep every source file at or below **${state.cfg.maxLines} lines** and preserve strict lower-triangular \`crate_order\`.`);
+      lines.push(`- Run \`deslop check --changed${state.cfg.strict ? " --strict" : ""}\` before handoff or stopping.`);
+      if (state.cfg.companions.deslopfy) lines.push("- Run `cargo deslopfy lint` on modified Rust crates.");
+      if (state.cfg.companions.deslopPlease) lines.push("- Keep `deslop-please --json` at `0` module-cycle and shallow-module diagnostics.");
+      if (state.cfg.companions.tokensave) lines.push("- Query `tokensave` / `.deslop/crate-context.md` before adding dependencies or refactoring symbols.");
+      if (state.cfg.companions.antislop) lines.push("- Pair `anti-slop` + `DESIGN.md` Delivery Gate on all UI, copy, and accessibility changes.");
+      if (r.customLine.trim()) lines.push(`- ${r.customLine.trim()}`);
+      return lines.join("\n") + "\n";
+    }
+
+    function buildWaiversToml() {
+      if (!state.waivers.length) return "# No waivers configured.\n";
+      return state.waivers.map(w => `[[waiver]]\nrule = "${w.rule}"\nfile = "${w.file}"\nreason = "${w.reason.replace(/"/g, '\\"')}"\nowner = "${w.owner || "human"}"\nexpires = "${w.expires}"\n`).join("\n");
+    }
+
+    function buildWaiverCli() {
+      if (!state.waivers.length) return "# No waivers configured.";
+      return state.waivers.map(w => `deslop waive ${w.rule} --file "${w.file}" --reason "${w.reason.replace(/"/g, '\\"')}" --expires ${w.expires}`).join("\n");
+    }
+
+    function buildCommandString() {
+      const c = state.cmd;
+      if (c.sub === "check") {
+        return `deslop check${c.changed ? " --changed" : ""}${c.strict ? " --strict" : ""}${c.lang !== "all" ? ` --lang ${c.lang}` : ""}${c.json ? " --json" : ""}`;
+      }
+      if (c.sub === "gate") {
+        return `deslop gate --phase ${c.phase}${c.receipt ? " --receipt" : ""}${c.json ? " --json" : ""}`;
+      }
+      if (c.sub === "ai-hooks") return `deslop ai hooks --provider ${c.provider}${c.strict ? " --dry-run" : ""}`;
+      if (c.sub === "ai-sync") return `deslop ai sync${c.strict ? " --check" : ""}`;
+      if (c.sub === "crate-context") return "deslop ai crate-context --write";
+      return `deslop ${c.sub}${c.json ? " --json" : ""}`;
+    }
+
+
+    function facetsOf(f) {
+      const id = (f.rule_id || "").toUpperCase();
+      const file = f.file || ".";
+      const lower = file.toLowerCase();
+      const type = f.type || (
+        id.startsWith("SEC_") || id.includes("UNSAFE") || id.includes("INJECTION") || id.includes("SECRET") ? "security" :
+        id.includes("WAIVER") ? "waiver" :
+        id.includes("CYCLE") || id.includes("CIRCULAR") || id.includes("LAYER") || id.includes("DSM") || id.includes("FAN_IN") || id.includes("FAN_OUT") || id.includes("SHALLOW") || id.includes("WIRE") ? "architecture" :
+        id.includes("COMPLEXITY") || id.includes("TOO_LONG") || id.includes("FUNCTION_LINES") ? "complexity" :
+        id.includes("UNWRAP") || id.includes("EXPECT") || id.includes("PANIC") || id.includes("ERR") ? "reliability" :
+        id.includes("DEAD") || id.includes("UNUSED") || id.includes("STALE") || id.includes("DUP") ? "dead-code" : "hygiene"
+      );
+      const directory = f.directory || (file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ".");
+      const parts = file.split("/");
+      const workspace = f.workspace || (
+        ["crates", "packages", "apps", "services", "libs", "cmd", "internal"].includes(parts[0]) && parts[1]
+          ? `${parts[0]}/${parts[1]}`
+          : (parts[0] === "src" || parts.length === 1 ? "root" : parts[0])
+      );
+      const tool = f.tool || (
+        id.startsWith("TOKENSAVE_") ? "tokensave" :
+        id.startsWith("DESLOPFY_") ? "deslopfy" :
+        id.startsWith("DESLOP_PLEASE_") ? "deslop-please" :
+        id.startsWith("ANTISLOP_") ? "antislop" :
+        id.startsWith("CUSTOM_") || id.startsWith("PROJ_") ? "custom-rule" : "deslop"
+      );
+      const language = f.language || f.lang || (
+        lower.endsWith(".rs") ? "rust" :
+        lower.endsWith(".go") ? "go" :
+        lower.endsWith(".ts") || lower.endsWith(".tsx") ? "typescript" : "agnostic"
+      );
+      const complexity = f.complexity || (
+        id.includes("TOO_LONG") || id.includes("FUNCTION_LINES") || id.includes("CYCLE") || id.includes("LAYER") || id.includes("FAN_IN") || id.includes("FAN_OUT") || id.includes("COMPLEXITY") ? "structural" :
+        id.includes("DBG") || id.includes("CONSOLE") || id.includes("TODO") || id.includes("ALLOW_ATTR") || id.includes("DEAD") ? "trivial" : "moderate"
+      );
+      const stage = f.stage || (id.startsWith("TOKENSAVE_Q_") || id.includes("DIFF") ? "pre-pr" : "pre-commit");
+      const isRename = (f.what || "").includes("[unmatched rename/move]");
+      const isSharedFanIn = id.includes("FAN_IN") && (lower.includes("core-") || lower.includes("/util") || lower.endsWith("/exec.rs") || lower.endsWith("/fs.rs") || lower.endsWith("/config.rs"));
+      const isNonProd = lower.includes("/tests/") || lower.startsWith("tests/") || lower.includes("/fixtures/") || lower.includes(".gen.");
+      const isHeuristic = id.includes("FAN_IN") || id.includes("FAN_OUT") || id.includes("SHALLOW") || id.includes("COMPLEXITY");
+      const possible_false_positive = typeof f.possible_false_positive === "boolean"
+        ? f.possible_false_positive
+        : (isRename || isSharedFanIn || (isNonProd && f.severity === "warning") || (isHeuristic && f.severity === "warning"));
+      const false_positive_reason = f.false_positive_reason || (
+        isRename ? "rename/move diff artifact; verify against actual logic change" :
+        isSharedFanIn ? "shared core utility module naturally attracts high fan-in" :
+        (isNonProd && f.severity === "warning") ? "warning in test, fixture, or generated path" :
+        possible_false_positive ? "heuristic metric warning; verify real maintainability impact" : null
+      );
+      const certainty = f.certainty || (
+        possible_false_positive ? "low" :
+        (f.severity === "error" || id.startsWith("SEC_") || id.includes("UNWRAP")) ? "high" : "medium"
+      );
+      return { type, directory, workspace, tool, language, complexity, stage, certainty, possible_false_positive, false_positive_reason };
+    }
+
+    function groupKeyOf(f, dim) {
+      const fac = facetsOf(f);
+      switch (dim) {
+        case "type": return fac.type;
+        case "directory": return fac.directory;
+        case "workspace": return fac.workspace;
+        case "tool": return fac.tool;
+        case "severity": return f.severity || "warning";
+        case "language": return fac.language;
+        case "complexity": return fac.complexity;
+        case "stage": return fac.stage;
+        case "certainty": return fac.certainty;
+        case "false-positive": return fac.possible_false_positive ? "possible-false-positive" : "likely-true-positive";
+        case "priority": return priorityOf(f).tier;
+        case "rule": return f.rule_id || "UNKNOWN";
+        default: return f.file || ".";
+      }
+    }
+
+    function renderMetrics() {
+      const s = state.data.summary || {};
+      const findings = state.data.findings || [];
+      const remaining = findings.filter(f => !state.resolvedKeys.has(findingKey(f)) && !isWaived(f));
+      const errs = remaining.filter(f => f.severity === "error").length;
+      const warns = remaining.filter(f => f.severity === "warning").length;
+
+      const verdict = document.getElementById("verdictTag");
+      verdict.className = "tag " + (errs > 0 ? "err" : warns > 0 ? "warn" : "pass");
+      verdict.textContent = errs > 0 ? `FAIL (${errs} ERR)` : warns > 0 ? `WARN (${warns})` : "PASS";
+
+      document.getElementById("ncTriage").textContent = String(remaining.length);
+      document.getElementById("ncBatch").textContent = String(computeHints(remaining).length);
+      document.getElementById("ncWaivers").textContent = String(state.waivers.length);
+      const docChecks = (state.doctor && state.doctor.checks) || [];
+      const docBlock = docChecks.filter(c => c.level === "blocking").length;
+      const docDeg = docChecks.filter(c => c.level === "degraded").length;
+      const ncDoc = document.getElementById("ncDoctor");
+      if (ncDoc) ncDoc.textContent = docBlock ? `${docBlock} BLK` : (docDeg ? `${docDeg} DEG` : "OK");
+      document.getElementById("srcLabel").textContent = state.source.label;
+      document.getElementById("srcDot").className = "dot" + (state.source.live ? " live" : "");
+      document.getElementById("viewHeading").textContent = VIEW_TITLES[state.view];
+
+      document.getElementById("metricsStrip").innerHTML = [
+        ["Score", `${s.score ?? 100}/100`, errs > 0 ? "c-err" : warns > 0 ? "c-warn" : "c-pass"],
+        ["Open Errors", errs, errs > 0 ? "c-err" : "c-pass"],
+        ["Open Warnings", warns, warns > 0 ? "c-warn" : ""],
+        ["Checked Off", state.resolvedKeys.size, state.resolvedKeys.size ? "c-pass" : ""],
+        ["Waivers", state.waivers.length, ""],
+        ["Files / Time", `${s.files_scanned || 0} / ${s.duration_ms || 0}ms`, ""]
+      ].map(([k, v, cls]) => `<div class="metric"><div class="metric-k">${k}</div><div class="metric-v ${cls}">${esc(v)}</div></div>`).join("");
+      const pct = findings.length ? Math.round(((findings.length - remaining.length) / findings.length) * 100) : 100;
+      document.getElementById("progressFill").style.width = `${pct}%`;
+    }
+
+    function renderTriage(stage) {
+      const all = state.data.findings || [];
+      const rules = [...new Set(all.map(f => f.rule_id))].sort();
+      const tools = [...new Set(all.map(f => facetsOf(f).tool))].sort();
+      const fpTotal = all.filter(f => facetsOf(f).possible_false_positive).length;
+
+      const filtered = all.filter(f => {
+        const fac = facetsOf(f);
+        if (state.sev !== "all" && f.severity !== state.sev) return false;
+        if (state.prio !== "all" && priorityOf(f).tier !== state.prio) return false;
+        if (state.rule !== "all" && f.rule_id !== state.rule) return false;
+        if (state.toolFilter !== "all" && fac.tool !== state.toolFilter) return false;
+        if (state.certFilter !== "all" && fac.certainty !== state.certFilter) return false;
+        if (state.fpFilter === "only" && !fac.possible_false_positive) return false;
+        if (state.fpFilter === "exclude" && fac.possible_false_positive) return false;
+        if (!state.query) return true;
+        return `${f.rule_id} ${f.file} ${fac.type} ${fac.tool} ${fac.workspace} ${fac.certainty} ${f.what} ${f.fix || ""}`.toLowerCase().includes(state.query);
+      });
+
+      const byBucket = new Map();
+      for (const f of filtered) {
+        const k = groupKeyOf(f, state.groupBy);
+        if (!byBucket.has(k)) byBucket.set(k, []);
+        byBucket.get(k).push(f);
+      }
+      const groups = [...byBucket.entries()].sort((a, b) => {
+        const ae = a[1].filter(x => x.severity === "error").length;
+        const be = b[1].filter(x => x.severity === "error").length;
+        return be - ae || b[1].length - a[1].length || a[0].localeCompare(b[0]);
+      });
+
+      const groupOptions = [
+        ["file", "Group: File"],
+        ["type", "Group: Type"],
+        ["directory", "Group: Directory"],
+        ["workspace", "Group: Workspace"],
+        ["tool", "Group: Tool"],
+        ["severity", "Group: Severity"],
+        ["language", "Group: Language"],
+        ["complexity", "Group: Complexity"],
+        ["stage", "Group: Stage"],
+        ["certainty", "Group: Certainty"],
+        ["false-positive", "Group: False Positives"],
+        ["priority", "Group: Priority"],
+        ["rule", "Group: Rule"]
+      ];
+
+      stage.innerHTML = `
+        <div class="filter-bar">
+          <input id="fSearch" type="search" value="${esc(state.query)}" placeholder="Search rule, file, workspace, tool, type, or fix..." />
+          <select id="fGroupBy" aria-label="Organize findings by">
+            ${groupOptions.map(([val, lbl]) => `<option value="${val}" ${state.groupBy === val ? "selected" : ""}>${lbl}</option>`).join("")}
+          </select>
+          <select id="fPrio" aria-label="Filter priority">
+            <option value="all" ${state.prio === "all" ? "selected" : ""}>All priorities</option>
+            <option value="P0" ${state.prio === "P0" ? "selected" : ""}>P0 Critical</option>
+            <option value="P1" ${state.prio === "P1" ? "selected" : ""}>P1 High</option>
+            <option value="P2" ${state.prio === "P2" ? "selected" : ""}>P2 Medium</option>
+            <option value="P3" ${state.prio === "P3" ? "selected" : ""}>P3 Low</option>
+          </select>
+          <select id="fSev" aria-label="Filter severity">
+            <option value="all" ${state.sev === "all" ? "selected" : ""}>All severities</option>
+            <option value="error" ${state.sev === "error" ? "selected" : ""}>Errors</option>
+            <option value="warning" ${state.sev === "warning" ? "selected" : ""}>Warnings</option>
+          </select>
+          <select id="fTool" aria-label="Filter tool">
+            <option value="all">All tools (${tools.length})</option>
+            ${tools.map(t => `<option value="${esc(t)}" ${state.toolFilter === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+          </select>
+          <select id="fCert" aria-label="Filter certainty">
+            <option value="all" ${state.certFilter === "all" ? "selected" : ""}>All certainty</option>
+            <option value="high" ${state.certFilter === "high" ? "selected" : ""}>High certainty</option>
+            <option value="medium" ${state.certFilter === "medium" ? "selected" : ""}>Medium certainty</option>
+            <option value="low" ${state.certFilter === "low" ? "selected" : ""}>Low certainty</option>
+          </select>
+          <select id="fFp" aria-label="Filter false positives">
+            <option value="all" ${state.fpFilter === "all" ? "selected" : ""}>All (${fpTotal} possible FP)</option>
+            <option value="exclude" ${state.fpFilter === "exclude" ? "selected" : ""}>Hide possible FP</option>
+            <option value="only" ${state.fpFilter === "only" ? "selected" : ""}>Possible FP only (${fpTotal})</option>
+          </select>
+          <select id="fRule" aria-label="Filter rule">
+            <option value="all">All rules (${rules.length})</option>
+            ${rules.map(r => `<option value="${esc(r)}" ${state.rule === r ? "selected" : ""}>${esc(r)}</option>`).join("")}
+          </select>
+          <select id="fDetail" aria-label="Display verbosity">
+            <option value="quiet" ${state.detailMode === "quiet" ? "selected" : ""}>Compact</option>
+            <option value="normal" ${state.detailMode === "normal" ? "selected" : ""}>Normal</option>
+            <option value="verbose" ${state.detailMode === "verbose" ? "selected" : ""}>Verbose</option>
+          </select>
+          ${state.resolvedKeys.size ? `<button id="btnResetChecks" class="btn sm">Reset Checked (${state.resolvedKeys.size})</button>` : ""}
+        </div>
+
+        ${!groups.length ? `<div class="panel"><div class="panel-body">No findings match the current filter.</div></div>` :
+          groups.map(([bucket, list]) => {
+            list.sort((a, b) => priorityOf(a).rank - priorityOf(b).rank || a.file.localeCompare(b.file) || a.line - b.line);
+            const openCnt = list.filter(f => !state.resolvedKeys.has(findingKey(f)) && !isWaived(f)).length;
+            const fpCnt = list.filter(f => facetsOf(f).possible_false_positive).length;
+            return `
+            <section class="panel">
+              <div class="panel-head">
+                <strong class="mono">${esc(bucket)}</strong>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  ${fpCnt ? `<span class="tag neutral">${fpCnt} FP?</span>` : ""}
+                  <span class="muted">${openCnt}/${list.length} open</span>
+                  ${state.groupBy === "file" ? `<button class="btn sm ghost" data-open-file="${esc(bucket)}">Open File</button>` : ""}
+                </div>
+              </div>
+              <div>
+                ${list.map(f => {
+                  const key = findingKey(f);
+                  const fac = facetsOf(f);
+                  const waived = isWaived(f);
+                  const done = state.resolvedKeys.has(key) || waived;
+                  return `
+                  <div class="finding-row sev-${esc(f.severity)} ${done ? "done" : ""}">
+                    <div class="finding-top">
+                      <div class="finding-meta">
+                        <input type="checkbox" data-done="${esc(key)}" ${done ? "checked" : ""} aria-label="Mark resolved" />
+                        <span class="tag ${priorityOf(f).rank <= 1 ? "err" : "warn"}">${esc(priorityOf(f).tier)}</span>
+                        <span class="tag ${f.severity === "error" ? "err" : "warn"}">${esc(f.severity)}</span>
+                        <strong class="mono">${esc(f.rule_id)}</strong>
+                        <span class="tag neutral">${esc(state.groupBy === "file" ? "L" + f.line : f.file + ":" + f.line)}</span>
+                        <span class="tag neutral">${esc(fac.type)}</span>
+                        <span class="tag neutral">${esc(fac.tool)}</span>
+                        <span class="tag ${fac.certainty === "high" ? "pass" : "warn"}">${esc(fac.certainty)}</span>
+                        ${fac.possible_false_positive ? `<span class="tag warn" title="${esc(fac.false_positive_reason || "")}">POSSIBLE FP</span>` : ""}
+                        ${waived ? `<span class="tag pass">WAIVED</span>` : ""}
+                      </div>
+                      <div class="finding-actions">
+                        <button class="btn sm" data-jump="${esc(f.file)}:${f.line}">Jump</button>
+                        <button class="btn sm" data-waive-rule="${esc(f.rule_id)}" data-waive-file="${esc(f.file)}">Waive</button>
+                        <button class="btn sm primary" data-fix-key="${esc(key)}">Fix with Agent</button>
+                      </div>
+                    </div>
+                    ${state.detailMode !== "quiet" ? `<div><strong>${esc(f.what)}</strong>${f.why ? ` <span class="muted">— ${esc(f.why)}</span>` : ""}</div>` : ""}
+                    ${f.fix ? `<div class="fix-note">${esc(f.fix)}</div>` : ""}
+                    ${state.detailMode === "verbose" ? `<div class="muted mono" style="font-size:11.5px;">ws=${esc(fac.workspace)} · dir=${esc(fac.directory)} · lang=${esc(fac.language)} · stage=${esc(fac.stage)} · complexity=${esc(fac.complexity)}${fac.false_positive_reason ? ` · fp_reason: ${esc(fac.false_positive_reason)}` : ""}</div>` : ""}
+                  </div>`;
+                }).join("")}
+              </div>
+            </section>`;
+          }).join("")}
+      `;
+
+      document.getElementById("fSearch").addEventListener("input", e => { state.query = e.target.value.trim().toLowerCase(); render(); });
+      document.getElementById("fGroupBy").addEventListener("change", e => { state.groupBy = e.target.value; render(); });
+      document.getElementById("fPrio").addEventListener("change", e => { state.prio = e.target.value; render(); });
+      document.getElementById("fSev").addEventListener("change", e => { state.sev = e.target.value; render(); });
+      document.getElementById("fTool").addEventListener("change", e => { state.toolFilter = e.target.value; render(); });
+      document.getElementById("fCert").addEventListener("change", e => { state.certFilter = e.target.value; render(); });
+      document.getElementById("fFp").addEventListener("change", e => { state.fpFilter = e.target.value; render(); });
+      document.getElementById("fRule").addEventListener("change", e => { state.rule = e.target.value; render(); });
+      document.getElementById("fDetail").addEventListener("change", e => { state.detailMode = e.target.value; render(); });
+      const resetBtn = document.getElementById("btnResetChecks");
+      if (resetBtn) resetBtn.addEventListener("click", () => { state.resolvedKeys.clear(); render(); });
+
+      stage.querySelectorAll("[data-done]").forEach(cb => cb.addEventListener("change", () => {
+        if (cb.checked) state.resolvedKeys.add(cb.dataset.done); else state.resolvedKeys.delete(cb.dataset.done);
+        render();
+      }));
+      stage.querySelectorAll("[data-open-file]").forEach(btn => btn.addEventListener("click", () => {
+        dispatchHost("open_file", { file: btn.dataset.openFile, line: 1 }, btn.dataset.openFile, `Opened / copied ${btn.dataset.openFile}`);
+      }));
+      stage.querySelectorAll("[data-jump]").forEach(btn => btn.addEventListener("click", () => {
+        const [file, line] = btn.dataset.jump.split(":");
+        dispatchHost("open_file", { file, line: Number(line) }, btn.dataset.jump, `Copied ${btn.dataset.jump}`);
+      }));
+      stage.querySelectorAll("[data-waive-rule]").forEach(btn => btn.addEventListener("click", () => {
+        state.waiverDraft = { rule: btn.dataset.waiveRule, file: btn.dataset.waiveFile, reason: "", owner: "", expires: futureDate(30) };
+        setView("waivers");
+        toast(`Pre-filled waiver for ${btn.dataset.waiveRule}`);
+      }));
+      stage.querySelectorAll("[data-fix-key]").forEach(btn => btn.addEventListener("click", () => {
+        const f = all.find(x => findingKey(x) === btn.dataset.fixKey);
+        if (!f) return;
+        const prompt = `Fix ${f.rule_id} in ${f.file}:${f.line} — ${f.what}. Recommended fix: ${f.fix}. Then run \`deslop check --changed --strict\`.`;
+        dispatchHost("fix_finding", f, prompt, "Dispatched & copied agent fix prompt");
+      }));
+    }
+
+    function renderBatch(stage) {
+      const open = (state.data.findings || []).filter(f => !state.resolvedKeys.has(findingKey(f)) && !isWaived(f));
+      const hints = computeHints(open);
+      const plan = computeConcurrencyPlan(open);
+      const code = generateScript(hints, state.scriptMode);
+      const fname = state.scriptMode === "python" ? "deslop_batch_fix.py" : state.scriptMode === "node" ? "deslop_batch_fix.mjs" : state.scriptMode === "shell" ? "deslop_batch_fix.sh" : "deslop_swarm_prompt.md";
+
+      stage.innerHTML = `
+        <div class="split-2">
+          <section class="panel">
+            <div class="panel-head"><strong>Rule Groups (${hints.length})</strong><span class="muted">Toggle rules included in output</span></div>
+            <div>
+              ${!hints.length ? `<div class="panel-body">All findings resolved.</div>` : hints.map(h => `
+                <div class="finding-row">
+                  <div class="finding-top">
+                    <label class="check-label">
+                      <input type="checkbox" data-inc="${esc(h.rule_id)}" ${state.excludedRules.has(h.rule_id) ? "" : "checked"} />
+                      <span class="tag ${h.severity === "error" ? "err" : "warn"}">${esc(h.severity)}</span>
+                      <strong class="mono">${esc(h.rule_id)}</strong>
+                      <span class="muted">(${h.count})</span>
+                    </label>
+                    <span class="tag neutral">${esc(h.strategy)}</span>
+                  </div>
+                  <div class="muted">${esc(h.fix)}</div>
+                  <div class="mono" style="font-size:11.5px; color:var(--ink-soft);">${h.targets.map(t => `${esc(t.file)}: L${t.lines.join(",")}`).join(" · ")}</div>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div style="display:flex; gap:4px;">
+                <button class="btn sm ${state.scriptMode === "python" ? "primary" : ""}" data-sm="python">Python</button>
+                <button class="btn sm ${state.scriptMode === "node" ? "primary" : ""}" data-sm="node">Node/Bun</button>
+                <button class="btn sm ${state.scriptMode === "shell" ? "primary" : ""}" data-sm="shell">POSIX Shell</button>
+                <button class="btn sm ${state.scriptMode === "prompt" ? "primary" : ""}" data-sm="prompt">Agent Prompt</button>
+              </div>
+              <div style="display:flex; gap:4px;">
+                <button id="btnCopyBatch" class="btn sm">Copy</button>
+                <button id="btnDlBatch" class="btn sm">Download</button>
+                <button id="btnSendBatch" class="btn sm primary">Send to Agent</button>
+              </div>
+            </div>
+            <pre>${esc(code)}</pre>
+          </section>
+        </div>
+
+        <section class="panel">
+          <div class="panel-head">
+            <strong>Subagent Concurrency &amp; Deadlock-Avoidance Waves</strong>
+            <span class="tag pass">Max Safe Parallel: ${plan.maxParallel}</span>
+          </div>
+          <div class="panel-body form-grid">
+            ${plan.hazards.length ? `<div class="muted">${plan.hazards.map(hz => `<span class="tag ${hz.severity === "blocking" ? "err" : "warn"}">${esc(hz.kind)}</span> <span class="mono">${esc(hz.file)}</span> (${esc(hz.reason)})`).join(" · ")}</div>` : `<div class="muted">Zero deadlock hazards detected.</div>`}
+            <div class="split-2">
+              <div class="panel">
+                <div class="panel-head"><strong>Wave 1 · Serial Barrier (${plan.serial.length})</strong><span class="tag ${plan.serial.length ? "err" : "neutral"}">max_parallel=1</span></div>
+                <div>${!plan.serial.length ? `<div class="panel-body muted">No serial barrier needed.</div>` : plan.serial.map((s, i) => `
+                  <div class="finding-row"><div class="finding-top"><div class="finding-meta"><span class="tag err">${esc(s.priority)}</span><strong class="mono">${esc(s.file)}</strong><span class="muted">${s.rules.join(", ")}</span></div><button class="btn sm" data-shard-copy="${esc(`Serial Wave Shard ${i + 1}: Own ONLY ${s.file}. Fix ${s.rules.join(", ")} then run deslop check --changed --strict.`)}">Copy Shard</button></div></div>`).join("")}
+                </div>
+              </div>
+              <div class="panel">
+                <div class="panel-head"><strong>Wave ${plan.serial.length ? 2 : 1} · Parallel Shards (${plan.parallel.length})</strong><span class="tag pass">disjoint files</span></div>
+                <div>${!plan.parallel.length ? `<div class="panel-body muted">No parallel shards remaining.</div>` : plan.parallel.map((s, i) => `
+                  <div class="finding-row"><div class="finding-top"><div class="finding-meta"><span class="tag ${s.rank <= 1 ? "err" : "warn"}">${esc(s.priority)}</span><strong class="mono">${esc(s.file)}</strong><span class="muted">${s.rules.join(", ")}</span></div><button class="btn sm" data-shard-copy="${esc(`Parallel Subagent Shard ${i + 1}: Edit ONLY ${s.file} (exclusive ownership). Fix ${s.rules.join(", ")}. Do NOT run cargo build or write receipts; return to coordinator.`)}">Copy Shard</button></div></div>`).join("")}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>`;
+
+      stage.querySelectorAll("[data-inc]").forEach(cb => cb.addEventListener("change", () => {
+        if (cb.checked) state.excludedRules.delete(cb.dataset.inc); else state.excludedRules.add(cb.dataset.inc);
+        render();
+      }));
+      stage.querySelectorAll("[data-sm]").forEach(btn => btn.addEventListener("click", () => { state.scriptMode = btn.dataset.sm; render(); }));
+      document.getElementById("btnCopyBatch").addEventListener("click", () => copy(code, "Copied batch output"));
+      document.getElementById("btnDlBatch").addEventListener("click", () => download(fname, code));
+      document.getElementById("btnSendBatch").addEventListener("click", () => dispatchHost("batch_fix", { mode: state.scriptMode, content: code }, code, "Dispatched & copied batch plan"));
+      stage.querySelectorAll("[data-shard-copy]").forEach(btn => btn.addEventListener("click", () => copy(btn.dataset.shardCopy, "Copied subagent shard assignment")));
+    }
+
+    function renderDiff(stage) {
+      const baseSet = new Map((state.baseline.findings || []).map(f => [findingKey(f), f]));
+      const currSet = new Map((state.currentDiff.findings || []).map(f => [findingKey(f), f]));
+      const fixed = [...baseSet.entries()].filter(([k]) => !currSet.has(k)).map(([, v]) => v);
+      const added = [...currSet.entries()].filter(([k]) => !baseSet.has(k)).map(([, v]) => v);
+      const kept = [...currSet.entries()].filter(([k]) => baseSet.has(k)).map(([, v]) => v);
+      const delta = (state.currentDiff.summary?.score ?? 100) - (state.baseline.summary?.score ?? 100);
+
+      stage.innerHTML = `
+        <div class="filter-bar">
+          <input id="diffBaseFile" type="file" accept=".json" hidden />
+          <input id="diffCurrFile" type="file" accept=".json" hidden />
+          <button id="btnLoadBase" class="btn sm">Load Baseline JSON</button>
+          <button id="btnLoadCurr" class="btn sm">Load Current JSON</button>
+          <button id="btnUseCurrent" class="btn sm">Use Active Receipt as Current</button>
+          <span class="tag ${delta >= 0 ? "pass" : "err"}">Score Δ ${delta >= 0 ? "+" : ""}${delta}</span>
+          <span class="tag pass">Fixed: ${fixed.length}</span>
+          <span class="tag ${added.length ? "err" : "neutral"}">Regressions: ${added.length}</span>
+          <span class="tag neutral">Remaining: ${kept.length}</span>
+        </div>
+
+        <div class="split-2">
+          <section class="panel">
+            <div class="panel-head"><strong>Fixed Since Baseline (${fixed.length})</strong><span class="tag pass">REMOVED</span></div>
+            <div>${!fixed.length ? `<div class="panel-body muted">None fixed yet.</div>` : fixed.map(f => `
+              <div class="finding-row"><div class="finding-meta"><span class="tag pass">FIXED</span><span class="mono">${esc(f.rule_id)}</span><span class="muted">${esc(f.file)}:${f.line}</span></div></div>`).join("")}
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><strong>New Regressions (${added.length})</strong><span class="tag ${added.length ? "err" : "pass"}">${added.length ? "ADDED" : "NONE"}</span></div>
+            <div>${!added.length ? `<div class="panel-body muted">Zero regressions introduced.</div>` : added.map(f => `
+              <div class="finding-row"><div class="finding-meta"><span class="tag err">NEW</span><span class="mono">${esc(f.rule_id)}</span><span class="muted">${esc(f.file)}:${f.line}</span></div><div>${esc(f.what)}</div></div>`).join("")}
+            </div>
+          </section>
+        </div>`;
+
+      document.getElementById("btnLoadBase").addEventListener("click", () => document.getElementById("diffBaseFile").click());
+      document.getElementById("btnLoadCurr").addEventListener("click", () => document.getElementById("diffCurrFile").click());
+      document.getElementById("diffBaseFile").addEventListener("change", async e => {
+        const file = e.target.files[0]; if (!file) return;
+        try { state.baseline = normalizePayload(JSON.parse(await file.text())); render(); toast("Loaded baseline receipt"); } catch (err) { toast(err.message); }
+      });
+      document.getElementById("diffCurrFile").addEventListener("change", async e => {
+        const file = e.target.files[0]; if (!file) return;
+        try { state.currentDiff = normalizePayload(JSON.parse(await file.text())); render(); toast("Loaded current receipt"); } catch (err) { toast(err.message); }
+      });
+      document.getElementById("btnUseCurrent").addEventListener("click", () => { state.currentDiff = state.data; render(); toast("Synced active receipt to diff"); });
+    }
+
+    function renderWaivers(stage) {
+      const toml = buildWaiversToml();
+      const cli = buildWaiverCli();
+      stage.innerHTML = `
+        <div class="split-2">
+          <section class="panel">
+            <div class="panel-head"><strong>Add Audited Waiver</strong><span class="muted">Requires reason &amp; expiry date</span></div>
+            <div class="panel-body form-grid">
+              <div class="field"><label for="wRule">Rule ID</label><input id="wRule" type="text" value="${esc(state.waiverDraft.rule)}" placeholder="e.g. CORE_TODO" /></div>
+              <div class="field"><label for="wFile">File or Glob</label><input id="wFile" type="text" value="${esc(state.waiverDraft.file)}" placeholder="e.g. crates/api/src/auth.rs" /></div>
+              <div class="field"><label for="wReason">Justification (required)</label><input id="wReason" type="text" value="${esc(state.waiverDraft.reason)}" placeholder="Link issue or concrete engineering rationale" /></div>
+              <div class="split-2">
+                <div class="field"><label for="wOwner">Owner</label><input id="wOwner" type="text" value="${esc(state.waiverDraft.owner)}" placeholder="handle" /></div>
+                <div class="field"><label for="wExp">Expires</label><input id="wExp" type="date" value="${esc(state.waiverDraft.expires)}" /></div>
+              </div>
+              <div id="wErr" class="c-err" style="font-size:12px;"></div>
+              <div><button id="btnAddWaiver" class="btn primary">Add Waiver Entry</button></div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <strong>Generated .deslop/waivers.toml (${state.waivers.length})</strong>
+              <div style="display:flex; gap:4px;">
+                <button id="btnCopyWaiveCli" class="btn sm">Copy CLI</button>
+                <button id="btnCopyWaiveToml" class="btn sm">Copy TOML</button>
+                <button id="btnDlWaiveToml" class="btn sm">Download</button>
+              </div>
+            </div>
+            <pre>${esc(toml)}</pre>
+          </section>
+        </div>
+
+        <section class="panel">
+          <div class="panel-head"><strong>Active Waiver Queue</strong></div>
+          <div>
+            ${!state.waivers.length ? `<div class="panel-body muted">No waivers queued.</div>` : state.waivers.map((w, i) => `
+              <div class="finding-row">
+                <div class="finding-top">
+                  <div class="finding-meta">
+                    <strong class="mono">${esc(w.rule)}</strong>
+                    <span class="tag neutral">${esc(w.file)}</span>
+                    <span class="muted">expires ${esc(w.expires)}</span>
+                  </div>
+                  <button class="btn sm ghost" data-rm-waiver="${i}">Remove</button>
+                </div>
+                <div class="muted">${esc(w.reason)}</div>
+              </div>`).join("")}
+          </div>
+        </section>`;
+
+      document.getElementById("btnAddWaiver").addEventListener("click", () => {
+        const rule = document.getElementById("wRule").value.trim();
+        const file = document.getElementById("wFile").value.trim();
+        const reason = document.getElementById("wReason").value.trim();
+        const owner = document.getElementById("wOwner").value.trim();
+        const expires = document.getElementById("wExp").value;
+        const err = document.getElementById("wErr");
+        if (!rule || !file || !reason || !expires) { err.textContent = "Rule ID, file, justification, and expiry date are all required."; return; }
+        if (reason.length < 12) { err.textContent = "Justification must be at least 12 characters to pass deslop waiver validation."; return; }
+        state.waivers.push({ rule, file, reason, owner: owner || "human", expires });
+        state.waiverDraft = { rule: "", file: "", reason: "", owner, expires: futureDate(30) };
+        render();
+        toast(`Added waiver for ${rule}`);
+      });
+      stage.querySelectorAll("[data-rm-waiver]").forEach(btn => btn.addEventListener("click", () => {
+        state.waivers.splice(Number(btn.dataset.rmWaiver), 1);
+        render();
+      }));
+      document.getElementById("btnCopyWaiveCli").addEventListener("click", () => copy(cli, "Copied deslop waive commands"));
+      document.getElementById("btnCopyWaiveToml").addEventListener("click", () => copy(toml, "Copied waivers.toml"));
+      document.getElementById("btnDlWaiveToml").addEventListener("click", () => download("waivers.toml", toml));
+    }
+
+    function renderConfig(stage) {
+      const toml = buildDeslopToml();
+      const hooks = buildHooksJson();
+      const ruleMd = buildAntigravityRuleMd();
+      stage.innerHTML = `
+        <div class="split-2">
+          <section class="panel">
+            <div class="panel-head"><strong>deslop.toml Policy Editor</strong><button id="btnDlToml" class="btn sm">Download</button></div>
+            <div class="panel-body form-grid">
+              <div class="check-row"><label class="check-label"><input type="checkbox" id="cStrict" ${state.cfg.strict ? "checked" : ""}/> Strict mode (fail on warnings)</label></div>
+              <div class="field"><label for="cLines">Max file line budget</label><input id="cLines" type="number" min="100" max="2000" step="50" value="${state.cfg.maxLines}" /></div>
+              <div class="check-row">
+                <span>Language packs</span>
+                <div style="display:flex; gap:10px;">
+                  ${["rust", "go", "ts"].map(l => `<label class="check-label"><input type="checkbox" data-pack="${l}" ${state.cfg.packs[l] ? "checked" : ""}/> ${l}</label>`).join("")}
+                </div>
+              </div>
+              <div class="check-row">
+                <span>Companions</span>
+                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                  ${[["deslopfy","deslopfy"],["deslopPlease","deslop-please"],["tokensave","tokensave"],["antislop","anti-slop"]].map(([k, lbl]) => `<label class="check-label"><input type="checkbox" data-comp="${k}" ${state.cfg.companions[k] ? "checked" : ""}/> ${lbl}</label>`).join("")}
+                </div>
+              </div>
+              <div class="field"><label for="cOrder">Enforced crate_order (comma-separated)</label><input id="cOrder" type="text" value="${esc(state.cfg.crateOrder)}" /></div>
+            </div>
+            <div class="panel-head"><strong>Live deslop.toml</strong><button id="btnCopyToml" class="btn sm">Copy</button></div>
+            <pre>${esc(toml)}</pre>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><strong>Antigravity hooks.json Editor</strong><button id="btnDlHooks" class="btn sm">Download</button></div>
+            <div class="panel-body form-grid">
+              <div class="check-row"><label class="check-label"><input type="checkbox" id="hEnabled" ${state.hooks.enabled ? "checked" : ""}/> Enable <code>deslop-guard</code> hook group</label></div>
+              <div class="check-row"><label class="check-label"><input type="checkbox" id="hStart" ${state.hooks.sessionStart ? "checked" : ""}/> SessionStart — inject crate context &amp; swarm hygiene</label></div>
+              <div class="check-row"><label class="check-label"><input type="checkbox" id="hPost" ${state.hooks.postToolUse ? "checked" : ""}/> PostToolUse — run fast changed-file lint after edits</label></div>
+              <div class="field"><label for="hMatcher">PostToolUse tool matcher</label><input id="hMatcher" type="text" value="${esc(state.hooks.postMatcher)}" /></div>
+              <div class="check-row"><label class="check-label"><input type="checkbox" id="hStop" ${state.hooks.stop ? "checked" : ""}/> Stop — block finish if uncommitted files fail strict gate</label></div>
+            </div>
+            <div class="panel-head"><strong>Live hooks.json</strong><button id="btnCopyHooks" class="btn sm">Copy</button></div>
+            <pre>${esc(hooks)}</pre>
+          </section>
+        </div>
+        <section class="panel">
+          <div class="panel-head">
+            <strong>Antigravity Rule Authoring (synced with Config &amp; Companions above)</strong>
+            <div style="display:flex; gap:6px;">
+              <button id="btnCopyRule" class="btn sm">Copy Rule .md</button>
+              <button id="btnDlRule" class="btn sm">Download .md</button>
+              <button id="btnSendRule" class="btn sm primary">Write via Antigravity</button>
+            </div>
+          </div>
+          <div class="split-2">
+            <div class="panel-body form-grid">
+              <div class="field"><label for="rFile">Rule File Path</label><input id="rFile" type="text" value="${esc(state.ruleDoc.filename)}" /></div>
+              <div class="split-2">
+                <div class="field"><label for="rTrig">Trigger</label><select id="rTrig"><option value="glob" ${state.ruleDoc.trigger === "glob" ? "selected" : ""}>glob</option><option value="always_on" ${state.ruleDoc.trigger === "always_on" ? "selected" : ""}>always_on</option></select></div>
+                <div class="field"><label for="rGlobs">Globs (comma-separated)</label><input id="rGlobs" type="text" value="${esc(state.ruleDoc.globs)}" ${state.ruleDoc.trigger !== "glob" ? "disabled" : ""} /></div>
+              </div>
+              <div class="field"><label for="rDesc">Rule Title / Description</label><input id="rDesc" type="text" value="${esc(state.ruleDoc.description)}" /></div>
+              <div class="field"><label for="rCustom">Additional Custom Guardrail</label><input id="rCustom" type="text" value="${esc(state.ruleDoc.customLine)}" /></div>
+            </div>
+            <pre>${esc(ruleMd)}</pre>
+          </div>
+        </section>`;
+
+      document.getElementById("cStrict").addEventListener("change", e => { state.cfg.strict = e.target.checked; render(); });
+      document.getElementById("cLines").addEventListener("input", e => { state.cfg.maxLines = Number(e.target.value) || 500; render(); });
+      document.getElementById("cOrder").addEventListener("input", e => { state.cfg.crateOrder = e.target.value; render(); });
+      stage.querySelectorAll("[data-pack]").forEach(cb => cb.addEventListener("change", () => { state.cfg.packs[cb.dataset.pack] = cb.checked; render(); }));
+      stage.querySelectorAll("[data-comp]").forEach(cb => cb.addEventListener("change", () => { state.cfg.companions[cb.dataset.comp] = cb.checked; render(); }));
+      document.getElementById("hEnabled").addEventListener("change", e => { state.hooks.enabled = e.target.checked; render(); });
+      document.getElementById("hStart").addEventListener("change", e => { state.hooks.sessionStart = e.target.checked; render(); });
+      document.getElementById("hPost").addEventListener("change", e => { state.hooks.postToolUse = e.target.checked; render(); });
+      document.getElementById("hMatcher").addEventListener("input", e => { state.hooks.postMatcher = e.target.value; render(); });
+      document.getElementById("hStop").addEventListener("change", e => { state.hooks.stop = e.target.checked; render(); });
+      document.getElementById("btnCopyToml").addEventListener("click", () => copy(toml, "Copied deslop.toml"));
+      document.getElementById("btnDlToml").addEventListener("click", () => download("deslop.toml", toml));
+      document.getElementById("btnCopyHooks").addEventListener("click", () => copy(hooks, "Copied hooks.json"));
+      document.getElementById("btnDlHooks").addEventListener("click", () => download("hooks.json", hooks));
+      document.getElementById("rFile").addEventListener("input", e => { state.ruleDoc.filename = e.target.value; render(); });
+      document.getElementById("rTrig").addEventListener("change", e => { state.ruleDoc.trigger = e.target.value; render(); });
+      document.getElementById("rGlobs").addEventListener("input", e => { state.ruleDoc.globs = e.target.value; render(); });
+      document.getElementById("rDesc").addEventListener("input", e => { state.ruleDoc.description = e.target.value; render(); });
+      document.getElementById("rCustom").addEventListener("input", e => { state.ruleDoc.customLine = e.target.value; render(); });
+      document.getElementById("btnCopyRule").addEventListener("click", () => copy(ruleMd, "Copied Antigravity rule Markdown"));
+      document.getElementById("btnDlRule").addEventListener("click", () => download(state.ruleDoc.filename.split("/").pop() || "rule.md", ruleMd));
+      document.getElementById("btnSendRule").addEventListener("click", () => dispatchHost("write_rule", { path: state.ruleDoc.filename, content: ruleMd }, ruleMd, "Dispatched & copied Antigravity rule"));
+    }
+
+    function renderCommands(stage) {
+      const cmdStr = buildCommandString();
+      const c = state.cmd;
+      stage.innerHTML = `
+        <section class="panel">
+          <div class="panel-head"><strong>Interactive Command Builder</strong><div style="display:flex; gap:6px;"><button id="btnCopyCmd" class="btn sm">Copy CLI</button><button id="btnRunCmd" class="btn sm primary">Run in Antigravity</button></div></div>
+          <div class="panel-body form-grid">
+            <div class="filter-bar">
+              <select id="cmdSub" aria-label="Command">
+                <option value="check" ${c.sub === "check" ? "selected" : ""}>deslop check</option>
+                <option value="gate" ${c.sub === "gate" ? "selected" : ""}>deslop gate</option>
+                <option value="doctor" ${c.sub === "doctor" ? "selected" : ""}>deslop doctor</option>
+                <option value="dsm" ${c.sub === "dsm" ? "selected" : ""}>deslop dsm</option>
+                <option value="deps" ${c.sub === "deps" ? "selected" : ""}>deslop deps</option>
+                <option value="timings" ${c.sub === "timings" ? "selected" : ""}>deslop timings</option>
+                <option value="ai-sync" ${c.sub === "ai-sync" ? "selected" : ""}>deslop ai sync</option>
+                <option value="ai-hooks" ${c.sub === "ai-hooks" ? "selected" : ""}>deslop ai hooks</option>
+                <option value="crate-context" ${c.sub === "crate-context" ? "selected" : ""}>deslop ai crate-context</option>
+                <option value="selftest" ${c.sub === "selftest" ? "selected" : ""}>deslop selftest</option>
+              </select>
+              ${c.sub === "check" ? `
+                <label class="check-label"><input type="checkbox" id="cmdChanged" ${c.changed ? "checked" : ""}/> --changed</label>
+                <label class="check-label"><input type="checkbox" id="cmdStrict" ${c.strict ? "checked" : ""}/> --strict</label>
+                <select id="cmdLang"><option value="all">all langs</option><option value="rust" ${c.lang === "rust" ? "selected" : ""}>rust</option><option value="go" ${c.lang === "go" ? "selected" : ""}>go</option><option value="ts" ${c.lang === "ts" ? "selected" : ""}>ts</option></select>
+              ` : ""}
+              ${c.sub === "gate" ? `
+                <select id="cmdPhase"><option value="post-build" ${c.phase === "post-build" ? "selected" : ""}>post-build</option><option value="pre-pr" ${c.phase === "pre-pr" ? "selected" : ""}>pre-pr</option></select>
+                <label class="check-label"><input type="checkbox" id="cmdReceipt" ${c.receipt ? "checked" : ""}/> --receipt</label>
+              ` : ""}
+              ${c.sub === "ai-hooks" ? `
+                <select id="cmdProv"><option value="antigravity" ${c.provider === "antigravity" ? "selected" : ""}>antigravity</option><option value="claude" ${c.provider === "claude" ? "selected" : ""}>claude</option><option value="cursor" ${c.provider === "cursor" ? "selected" : ""}>cursor</option><option value="git" ${c.provider === "git" ? "selected" : ""}>git</option></select>
+              ` : ""}
+              ${["check","gate","doctor","dsm","deps","timings","selftest"].includes(c.sub) ? `<label class="check-label"><input type="checkbox" id="cmdJson" ${c.json ? "checked" : ""}/> --json</label>` : ""}
+            </div>
+            <pre>${esc(cmdStr)}</pre>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><strong>14 Registered MCP Tools</strong><span class="mono muted">deslop mcp</span></div>
+          <div>
+            ${MCP_CATALOG.map(t => `
+              <div class="finding-row">
+                <div class="finding-top">
+                  <div class="finding-meta"><strong class="mono">${esc(t.name)}</strong><span class="muted">${esc(t.desc)}</span></div>
+                  <div class="finding-actions">
+                    <button class="btn sm" data-mcp-copy="${esc(JSON.stringify({ tool: t.name, arguments: t.args }))}">Copy JSON-RPC Args</button>
+                    <button class="btn sm primary" data-mcp-call="${esc(t.name)}">Invoke</button>
+                  </div>
+                </div>
+              </div>`).join("")}
+          </div>
+        </section>`;
+
+      document.getElementById("cmdSub").addEventListener("change", e => { state.cmd.sub = e.target.value; render(); });
+      const bindCheck = (id, key) => { const el = document.getElementById(id); if (el) el.addEventListener("change", e => { state.cmd[key] = e.target.checked; render(); }); };
+      const bindSel = (id, key) => { const el = document.getElementById(id); if (el) el.addEventListener("change", e => { state.cmd[key] = e.target.value; render(); }); };
+      bindCheck("cmdChanged", "changed"); bindCheck("cmdStrict", "strict"); bindCheck("cmdReceipt", "receipt"); bindCheck("cmdJson", "json");
+      bindSel("cmdLang", "lang"); bindSel("cmdPhase", "phase"); bindSel("cmdProv", "provider");
+
+      document.getElementById("btnCopyCmd").addEventListener("click", () => copy(cmdStr, "Copied CLI command"));
+      document.getElementById("btnRunCmd").addEventListener("click", () => dispatchHost("run_command", { command: cmdStr }, cmdStr, "Dispatched & copied command"));
+      stage.querySelectorAll("[data-mcp-copy]").forEach(btn => btn.addEventListener("click", () => copy(btn.dataset.mcpCopy, "Copied MCP call payload")));
+      stage.querySelectorAll("[data-mcp-call]").forEach(btn => btn.addEventListener("click", () => {
+        const tool = MCP_CATALOG.find(x => x.name === btn.dataset.mcpCall);
+        dispatchHost("mcp_call", tool, JSON.stringify({ tool: tool.name, arguments: tool.args }, null, 2), `Dispatched ${tool.name}`);
+      }));
+    }
+
+    function renderDoctor(stage) {
+      const checks = (state.doctor && state.doctor.checks) || [];
+      const blocking = checks.filter(c => c.level === "blocking").length;
+      const degraded = checks.filter(c => c.level === "degraded").length;
+      const healthy = checks.length - blocking - degraded;
+
+      const filtered = checks.filter(c => {
+        if (state.doctorFilter !== "all" && c.level !== state.doctorFilter) return false;
+        if (!state.doctorQuery) return true;
+        return `${c.name} ${c.level} ${c.detail || ""} ${c.hint || ""}`.toLowerCase().includes(state.doctorQuery);
+      });
+
+      const verdictClass = blocking ? "err" : (degraded ? "warn" : "pass");
+      const verdictText = blocking ? `${blocking} BLOCKING` : (degraded ? `READY (${degraded} DEGRADED)` : "ALL HEALTHY");
+
+      stage.innerHTML = `
+        <section class="panel">
+          <div class="panel-head">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <strong>Toolchain &amp; Environment Doctor</strong>
+              <span class="tag ${verdictClass}">${verdictText}</span>
+              <span class="muted">${healthy} healthy · ${degraded} degraded · ${blocking} blocking</span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn sm" id="btnCopyDocCli">Copy \`deslop doctor --json\`</button>
+              <button class="btn sm primary" id="btnRunDocMcp">Call \`deslop_doctor\`</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="filter-bar" style="margin-bottom:12px;">
+              <input id="dSearch" type="search" value="${esc(state.doctorQuery)}" placeholder="Filter probes (rustc, clippy, mbx, mise, tokensave, deslopfy...)" />
+              <select id="dLevel" aria-label="Filter probe level">
+                <option value="all" ${state.doctorFilter === "all" ? "selected" : ""}>All probes (${checks.length})</option>
+                <option value="blocking" ${state.doctorFilter === "blocking" ? "selected" : ""}>Blocking (${blocking})</option>
+                <option value="degraded" ${state.doctorFilter === "degraded" ? "selected" : ""}>Degraded (${degraded})</option>
+                <option value="healthy" ${state.doctorFilter === "healthy" ? "selected" : ""}>Healthy (${healthy})</option>
+              </select>
+            </div>
+            <div class="muted" style="font-size:12px; margin-bottom:10px;">
+              Tip: Run <code class="mono">deslop doctor --json</code> and paste or open the JSON above to inspect your live machine environment.
+            </div>
+            <div>
+              ${!filtered.length ? `<div class="muted">No doctor probes match the current filter.</div>` :
+                filtered.map(c => {
+                  const tagCls = c.level === "blocking" ? "err" : (c.level === "degraded" ? "warn" : "pass");
+                  const rowCls = c.level === "blocking" ? "sev-error" : (c.level === "degraded" ? "sev-warning" : "");
+                  return `
+                  <div class="finding-row ${rowCls}">
+                    <div class="finding-top">
+                      <div class="finding-meta">
+                        <span class="tag ${tagCls}">${esc(c.level)}</span>
+                        <strong class="mono">${esc(c.name)}</strong>
+                      </div>
+                      ${c.hint ? `<button class="btn sm" data-copy-hint="${esc(c.hint)}">Copy Fix</button>` : ""}
+                    </div>
+                    <div>${esc(c.detail || "")}</div>
+                    ${c.hint ? `<div class="fix-note">${esc(c.hint)}</div>` : ""}
+                  </div>`;
+                }).join("")}
+            </div>
+          </div>
+        </section>
+      `;
+
+      document.getElementById("dSearch").addEventListener("input", e => { state.doctorQuery = e.target.value.trim().toLowerCase(); render(); });
+      document.getElementById("dLevel").addEventListener("change", e => { state.doctorFilter = e.target.value; render(); });
+      document.getElementById("btnCopyDocCli").addEventListener("click", () => copyText("deslop doctor --json", "Copied `deslop doctor --json`"));
+      document.getElementById("btnRunDocMcp").addEventListener("click", () => {
+        dispatchHost("mcp_call", { name: "deslop_doctor", args: {} }, JSON.stringify({ tool: "deslop_doctor", arguments: {} }, null, 2), "Dispatched deslop_doctor");
+      });
+      stage.querySelectorAll("[data-copy-hint]").forEach(btn => btn.addEventListener("click", () => {
+        copyText(btn.dataset.copyHint, "Copied remediation hint");
+      }));
+    }
+
+    function setView(v) {
+      state.view = v;
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.view === v));
+      render();
+    }
+
+    function render() {
+      renderMetrics();
+      const stage = document.getElementById("stage");
+      if (state.view === "triage") renderTriage(stage);
+      else if (state.view === "batch") renderBatch(stage);
+      else if (state.view === "diff") renderDiff(stage);
+      else if (state.view === "waivers") renderWaivers(stage);
+      else if (state.view === "config") renderConfig(stage);
+      else if (state.view === "doctor") renderDoctor(stage);
+      else renderCommands(stage);
+    }
+
+    // Navigation & global actions
+    document.querySelectorAll(".nav-btn").forEach(btn => btn.addEventListener("click", () => setView(btn.dataset.view)));
+    document.getElementById("btnOpenFile").addEventListener("click", () => document.getElementById("fileInput").click());
+    document.getElementById("fileInput").addEventListener("change", async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        const parsed = JSON.parse(await f.text());
+        if (parsed && Array.isArray(parsed.checks)) {
+          state.doctor = parsed;
+          state.source = { label: `Doctor: ${f.name}`, live: false };
+          setView("doctor");
+        } else {
+          state.data = normalizePayload(parsed);
+          state.source = { label: f.name, live: false };
+          state.resolvedKeys.clear();
+          render();
+        }
+        toast(`Loaded ${f.name}`);
+      } catch (err) { toast("Invalid JSON: " + err.message); }
+      e.target.value = "";
+    });
+
+    document.getElementById("btnDemoToggle").addEventListener("click", () => {
+      const demos = [
+        { data: DEMO_FAIL, label: "Demo: Failing Audit" },
+        { data: DEMO_AFTER, label: "Demo: Partial Fix" },
+        { data: DEMO_PASS, label: "Demo: 100/100 Pass" }
+      ];
+      state.demoIndex = (state.demoIndex + 1) % demos.length;
+      state.data = demos[state.demoIndex].data;
+      state.source = { label: demos[state.demoIndex].label, live: false };
+      state.resolvedKeys.clear();
+      render();
+    });
+
+    const modal = document.getElementById("pasteModal");
+    const closeModal = () => { modal.classList.remove("open"); document.getElementById("pasteErr").textContent = ""; };
+    document.getElementById("btnPasteModal").addEventListener("click", () => { modal.classList.add("open"); document.getElementById("pasteInput").focus(); });
+    document.getElementById("btnCloseModal").addEventListener("click", closeModal);
+    document.getElementById("btnCancelModal").addEventListener("click", closeModal);
+    modal.addEventListener("click", e => { if (e.target === modal) closeModal(); });
+    document.getElementById("btnLoadPaste").addEventListener("click", () => {
+      try {
+        const parsed = JSON.parse(document.getElementById("pasteInput").value);
+        closeModal();
+        if (parsed && Array.isArray(parsed.checks)) {
+          state.doctor = parsed;
+          state.source = { label: "Pasted doctor JSON", live: false };
+          setView("doctor");
+        } else {
+          state.data = normalizePayload(parsed);
+          state.source = { label: "Pasted JSON", live: false };
+          state.resolvedKeys.clear();
+          render();
+        }
+        toast("Loaded pasted JSON");
+      } catch (err) { document.getElementById("pasteErr").textContent = err.message; }
+    });
+
+    // Theme toggle
+    const applyTheme = t => { document.documentElement.setAttribute("data-theme", t); try { localStorage.setItem("deslop-theme", t); } catch {} };
+    try {
+      const saved = localStorage.getItem("deslop-theme");
+      if (saved === "light" || saved === "dark") applyTheme(saved);
+    } catch {}
+    document.getElementById("btnTheme").addEventListener("click", () => applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"));
+
+    // Keyboard shortcuts
+    const VIEW_KEYS = ["triage", "batch", "diff", "waivers", "config", "commands", "doctor"];
+    window.addEventListener("keydown", e => {
+      if (e.key === "Escape" && modal.classList.contains("open")) { closeModal(); return; }
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key >= "1" && e.key <= "7") setView(VIEW_KEYS[Number(e.key) - 1]);
+      if (e.key === "/" && state.view === "triage") { e.preventDefault(); document.getElementById("fSearch")?.focus(); }
+    });
+
+    // Antigravity host postMessage bridge
+    window.addEventListener("message", ev => {
+      if (ev.data && (ev.data.findings || ev.data.summary || ev.data.audit || ev.data.structured)) {
+        state.data = normalizePayload(ev.data);
+        state.source = { label: "Live Antigravity MCP", live: true };
+        render();
+        toast("Updated from Antigravity host");
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

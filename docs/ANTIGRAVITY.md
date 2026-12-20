@@ -1,17 +1,42 @@
 # Google Antigravity Integration Guide
 
-`deslop` ships first-class integration for **Google Antigravity**, covering workspace rules, customization discovery manifests, plugin metadata, MCP server configuration (both global and workspace-scoped), and optional `tokensave` pairing.
+`deslop` ships a native, Marketplace-ready **Google Antigravity** plugin covering `.antigravity-plugin/plugin.json`, `assets/logo.svg`, `mcp_config.json`, lifecycle `hooks.json` + `./scripts/antigravity-hook.sh`, always-on + glob-scoped `rules/`, custom subagents (`deslop-verifier`, `copy-clarity-reviewer`), 10 synced skills, and swarm/dynamic-workflow hygiene.
 
-## 1. What `deslop ai sync` Generates for Antigravity
+## 1. Quick Install & Local Validation (`agy plugin`)
 
-Running `deslop ai sync` deterministically generates and verifies the following Antigravity-native workspace files from canonical `ai/` sources:
+Validate the plugin locally with Antigravity's official validator and install it directly from your clone:
+
+```bash
+# Validate manifest, MCP server, hooks, rules, agents, and skills
+agy plugin validate .
+
+# Install the local plugin into your Antigravity profile
+agy plugin install .
+
+# List discovered plugin components and agents
+agy plugin list
+agy agents
+
+# Start a dedicated read-only verification session
+agy --agent deslop-verifier
+```
+
+## 2. What `deslop ai sync` Generates for Antigravity
+
+Running `deslop ai sync` deterministically generates and drift-checks every Antigravity plugin and workspace file from canonical `ai/` sources:
 
 | Generated File | Purpose in Antigravity |
 |---|---|
-| `.agents/rules/deslop-guardrails.md` | Always-on workspace rule (`trigger: always_on` YAML frontmatter) enforcing `deslop` D0/D1 verification, honest receipts, and human-only waivers. |
-| `.agents/skills.json` | Workspace customization discovery manifest (`{"entries": [{"path": "../skills"}]}`) pointing Antigravity to all 10 synced `deslop` skills. |
-| `.agents/agents.json` | Workspace customization discovery manifest (`{"entries": [{"path": "../agents"}]}`) pointing Antigravity to the `copy-clarity-reviewer` subagent. |
-| `plugin.json` | Root plugin manifest with `"rules": "./.agents/rules/"`, `"skills": "./skills/"`, `"agents": "./agents/"`, and `"antigravity"` keyword. |
+| `.antigravity-plugin/plugin.json` (and root `plugin.json`) | Native Antigravity manifest (`$schema: https://antigravity.google/schemas/v1/plugin.json`) with `displayName`, `logo`, and 3 clickable `suggestedPrompts`. |
+| `ui/deslop-dashboard.html` | Self-contained interactive HTML dashboard UI (dark/light adaptive, Antigravity MCP App `postMessage` bridge, drag-and-drop JSON/receipt viewer, and one-click Python batch-fix script generator). |
+| `assets/logo.svg` | 128×128 high-contrast square SVG icon legible on both Light and Dark themes. |
+| `mcp_config.json` | Native plugin MCP server definition (`deslop mcp`, 14 read/verify tools). |
+| `hooks.json` + `scripts/antigravity-hook.sh` | Lifecycle hooks (`SessionStart` crate-context hint, `PostToolUse` fast changed-file check, `Stop` strict verification gate returning `{"decision":"continue","reason":"..."}` on failure). |
+| `rules/AGENTS.md` | Always-on plugin rule enforcing verification honesty, swarm/subagent read-only hygiene, `mbx` builds, and human-only waivers. |
+| `rules/rust-guardrails.md` | Glob-scoped rule (`**/*.rs, **/Cargo.toml`) enforcing `crate-context`, zero `unwrap`/`expect`/`panic`, and `<= 500`-line files. |
+| `rules/go-ts-guardrails.md` | Glob-scoped rule (`**/*.go, **/*.ts, **/*.tsx, **/*.js, **/*.jsx`) enforcing Go/TS/wire checks. |
+| `agents/deslop-verifier.md` & `agents/copy-clarity-reviewer.md` | Bundled custom agents (`mainAgent: true`, `subagent: true`, `commandExecutionPolicy: sandbox`, `inheritMcp: true`). |
+| `.agents/rules/deslop-guardrails.md`, `.agents/skills.json`, `.agents/agents.json` | Project-local workspace discovery when opening this repository directly. |
 
 Verify zero drift in CI at any time:
 
@@ -19,9 +44,9 @@ Verify zero drift in CI at any time:
 deslop ai sync --check
 ```
 
-## 2. MCP Server Configuration
+## 3. MCP Server Configuration
 
-Google Antigravity reads MCP server definitions from two standard locations:
+Google Antigravity reads standalone MCP server definitions from two locations (in addition to plugin-bundled `mcp_config.json`):
 
 - **Global (user scope)**: `~/.gemini/config/mcp_config.json`
 - **Workspace (project scope)**: `<workspace>/.agents/mcp_config.json`
@@ -65,7 +90,7 @@ Example `.agents/mcp_config.json` with both servers:
   "mcpServers": {
     "deslop": {
       "command": "deslop",
-      "args": ["mcp", "serve"]
+      "args": ["mcp"]
     },
     "tokensave": {
       "command": "tokensave",
@@ -75,28 +100,35 @@ Example `.agents/mcp_config.json` with both servers:
 }
 ```
 
-You can also inspect or manage active MCP servers inside Antigravity using `agy mcp` in the CLI or `/mcp` in the agent chat.
+## 4. Workspace Lifecycle Hooks (`deslop ai hooks`)
 
-## 3. Recommended Policy Allowlist
+To install workspace-scoped Antigravity hooks into `.agents/hooks.json` in any repository:
 
-All 9 `deslop` MCP tools (`deslop_doctor`, `deslop_check`, `deslop_gate`, `deslop_inspect`, `deslop_deps`, `deslop_ai_sync`, `deslop_review_copy`, `deslop_selftest`, `deslop_crate_context`) are read/verify tools—waivers remain strictly human-only via the `deslop waive` CLI.
+```bash
+deslop ai hooks --provider antigravity --dry-run
+deslop ai hooks --provider antigravity
+```
 
-In Antigravity policy settings, you can safely allowlist the `deslop` server (or individual read-only tools) using Antigravity's `mcp(...)` syntax:
+This writes a named `"deslop-guard"` hook group with `SessionStart`, `PostToolUse`, and flat `Stop` handlers conforming to Antigravity's camelCase stdin/stdout JSON hook protocol.
+
+## 5. Subagents, Swarms (`/swarm`) & Dynamic Workflows (`/run-workflow`)
+
+- **Generate offline context once**: Run `deslop ai crate-context --write` so `.deslop/crate-context.md` captures edition, MSRV, pinned toolchain, workspace lints, enforced `crate_order`, internal crate edges, enabled dependency features, and ecosystem guides. The `SessionStart` hook surfaces it automatically.
+- **Keep parallel workers read-only for receipts**: Swarm and workflow workers should call `deslop_check`, `deslop_dsm`, `deslop_deps`, and `deslop_crate_context` (or delegate to `deslop-verifier`) instead of writing `.deslop/receipt.json` concurrently.
+- **Run the final build gate once in the orchestrator**: After parallel edits merge, run `deslop gate --phase post-build --strict --receipt .deslop/receipt.json` once and inspect the receipt.
+- **Avoid Rust build lock contention**: In multi-worktree swarms, use `mr-boxington` (`mbx`) so workers share cached artifacts safely.
+
+## 6. Recommended Policy Allowlist
+
+All 14 `deslop` MCP tools (`deslop_doctor`, `deslop_check`, `deslop_gate`, `deslop_inspect`, `deslop_deps`, `deslop_ai_sync`, `deslop_review_copy`, `deslop_selftest`, `deslop_crate_context`, `deslop_dsm`, `deslop_timings`, `deslop_rules`, `deslop_init`, `deslop_hooks_install`) keep waivers strictly human-only via the `deslop waive` CLI.
+
+In Antigravity permission settings, allowlist `deslop` using Antigravity's `mcp(...)` syntax:
 
 - Allow all `deslop` verification tools: `mcp(deslop/*)`
-- Allow specific fast checks only: `mcp(deslop/deslop_check)`, `mcp(deslop/deslop_doctor)`, `mcp(deslop/deslop_crate_context)`
+- Allow specific fast read-only checks only: `mcp(deslop/deslop_check)`, `mcp(deslop/deslop_dsm)`, `mcp(deslop/deslop_doctor)`, `mcp(deslop/deslop_crate_context)`
 - If paired with `tokensave`: `mcp(tokensave/*)`
 
-## 4. Antigravity Rules & Token Budget Hygiene
-
-Antigravity enforces workspace rule constraints:
-
-- Rules in `.agents/rules/*.md` must live in a flat directory and declare snake_case YAML frontmatter (`trigger: always_on` or `trigger: model_decision` with a `description`).
-- Preloaded rule bodies are capped at **24 KB**, with a **20,000-token** rules budget and a **20,000-token** customization budget.
-
-`deslop`'s generated `.agents/rules/deslop-guardrails.md` is intentionally concise (well under 2 KB) so it leaves ample budget for your repository's own domain rules while keeping verification discipline active on every turn.
-
-## 5. Pairing Antigravity with `tokensave` + `anti-slop` + `deslop`
+## 7. Pairing Antigravity with `tokensave` + `anti-slop` + `deslop`
 
 Install `anti-slop` directly as an Antigravity plugin alongside `deslop`:
 
@@ -104,8 +136,6 @@ Install `anti-slop` directly as an Antigravity plugin alongside `deslop`:
 agy plugin install https://github.com/miqdadbadjuber/anti-slop
 ```
 
-
 1. **`tokensave`** answers *"Where is this symbol defined, who calls it, and what is its schema?"* using the local `.tokensave/` semantic graph instead of grepping large files into context.
-2. **`deslop`** answers *"Did my edit introduce slop, violate crate/module layering, break tests, or taint the verification receipt?"* via `deslop_check`, `deslop_gate`, and `deslop_inspect`.
+2. **`deslop`** answers *"Did my edit introduce slop, violate crate/module layering, break tests, or taint the verification receipt?"* via `deslop_check`, `deslop_dsm`, `deslop_gate`, and `deslop_inspect`.
 3. **`anti-slop`** (paired with `DESIGN.md`) filters out generic AI UI patterns, nested boxes, placebo controls, hype copy, accessibility regressions, and noisy code comments via its Delivery Gate.
-4. Together, they keep Antigravity sessions fast, low-token, visually intentional, and verifiably clean before commit or PR.

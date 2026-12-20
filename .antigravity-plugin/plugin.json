@@ -1,0 +1,30 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "author": {
+    "name": "MustCodeAl",
+    "url": "https://github.com/MustCodeAl"
+  },
+  "description": "Lean static checks, architectural layering, and honest verification receipts for Rust, Go, and TypeScript.",
+  "displayName": "deslop",
+  "homepage": "https://github.com/MustCodeAl/deslop",
+  "keywords": [
+    "deslop",
+    "rust",
+    "go",
+    "typescript",
+    "verification",
+    "linting",
+    "mcp",
+    "receipts"
+  ],
+  "license": "MIT",
+  "logo": "assets/logo.svg",
+  "name": "deslop",
+  "repository": "https://github.com/MustCodeAl/deslop",
+  "suggestedPrompts": [
+    "Run deslop doctor and deslop check --changed --strict on this workspace",
+    "Audit crate dependencies and module layering with deslop dsm and deslop deps",
+    "Generate .deslop/crate-context.md and run the post-build verification gate"
+  ],
+  "version": "0.2.0"
+}

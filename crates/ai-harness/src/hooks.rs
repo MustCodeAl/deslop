@@ -132,6 +132,7 @@ pub fn install_hooks(
     provider: HookProvider,
     mode: HookMode,
 ) -> Result<HookInstallReport, String> {
+    let single_buf = [provider];
     let targets: &[HookProvider] = match provider {
         HookProvider::All => &[
             HookProvider::Claude,
@@ -140,14 +141,7 @@ pub fn install_hooks(
             HookProvider::Antigravity,
             HookProvider::Git,
         ],
-        single => std::slice::from_ref(match single {
-            HookProvider::Claude => &HookProvider::Claude,
-            HookProvider::Codex => &HookProvider::Codex,
-            HookProvider::Cursor => &HookProvider::Cursor,
-            HookProvider::Antigravity => &HookProvider::Antigravity,
-            HookProvider::Git => &HookProvider::Git,
-            HookProvider::All => &HookProvider::All,
-        }),
+        _ => &single_buf,
     };
 
     let mut actions = Vec::with_capacity(targets.len());
@@ -158,7 +152,7 @@ pub fn install_hooks(
                 "claude",
                 ".claude/settings.json",
                 claude_hooks_patch(),
-                "PostToolUse (Edit/Write/MultiEdit) + Stop -> deslop check --changed",
+                "PostToolUse + SubagentStop + Stop -> deslop check --changed",
                 mode,
             )?,
             HookProvider::Codex => install_json_hook(
@@ -182,7 +176,7 @@ pub fn install_hooks(
                 "antigravity",
                 ".agents/hooks.json",
                 antigravity_hooks_patch(),
-                "after_edit + pre_complete -> deslop check --changed",
+                "deslop-guard: SessionStart + PostToolUse + Stop -> deslop check --changed --strict",
                 mode,
             )?,
             HookProvider::Git => install_git_pre_commit(root, mode)?,
@@ -295,7 +289,18 @@ fn install_git_pre_commit(root: &Path, mode: HookMode) -> Result<HookAction, Str
         });
     }
 
-    let script = "#!/usr/bin/env sh\nset -e\ndeslop check --changed --strict\n";
+    let script = if existed {
+        let existing = fs::read_to_string(&full).map_err(|err| {
+            format!(
+                "Failed reading existing git pre-commit hook '{}': {err}.",
+                full.display()
+            )
+        })?;
+        let sep = if existing.ends_with('\n') { "" } else { "\n" };
+        format!("{existing}{sep}deslop check --changed --strict\n")
+    } else {
+        "#!/usr/bin/env sh\nset -e\ndeslop check --changed --strict\n".to_string()
+    };
     atomic_write(&full, script.as_bytes()).map_err(|err| {
         format!(
             "Failed writing git pre-commit hook '{}': {err}.",
@@ -353,14 +358,14 @@ fn claude_hooks_patch() -> Value {
                     ]
                 }
             ],
+            "SubagentStop": [
+                {
+                    "hooks": [{ "type": "command", "command": "deslop check --changed" }]
+                }
+            ],
             "Stop": [
                 {
-                    "hooks": [
-                        {
-                            "type": "command",
-                            "command": "deslop check --changed --strict"
-                        }
-                    ]
+                    "hooks": [{ "type": "command", "command": "deslop check --changed --strict" }]
                 }
             ]
         }
@@ -405,16 +410,30 @@ fn cursor_hooks_patch() -> Value {
 
 fn antigravity_hooks_patch() -> Value {
     json!({
-        "version": 1,
-        "hooks": {
-            "after_edit": [
+        "deslop-guard": {
+            "enabled": true,
+            "SessionStart": [{
+                "type": "command",
+                "command": r#"sh -c 'if [ -f .deslop/crate-context.md ]; then printf "{\"injectSteps\":[{\"userMessage\":\"Read .deslop/crate-context.md before editing Rust crates.\"}]}\n"; else printf "{}\n"; fi'"#,
+                "timeout": 5
+            }],
+            "PostToolUse": [
                 {
-                    "command": "deslop check --changed"
+                    "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": "sh -c 'deslop check --changed >/dev/null 2>&1 || true; printf \"{}\\n\"'",
+                            "timeout": 15
+                        }
+                    ]
                 }
             ],
-            "pre_complete": [
+            "Stop": [
                 {
-                    "command": "deslop check --changed --strict"
+                    "type": "command",
+                    "command": "sh -c 'if deslop check --changed --strict >/dev/null 2>&1; then printf \"{}\\n\"; else printf \"{\\\"decision\\\":\\\"continue\\\",\\\"reason\\\":\\\"deslop check --changed --strict failed; fix findings before finishing.\\\"}\\n\"; fi'",
+                    "timeout": 30
                 }
             ]
         }
@@ -449,14 +468,28 @@ mod tests {
         assert_eq!(claude_json["theme"], "dark");
         assert!(claude_json["hooks"]["PostToolUse"].is_array());
 
+        let agy_json: Value =
+            serde_json::from_str(&fs::read_to_string(dir.join(".agents/hooks.json")).unwrap())
+                .unwrap();
+        assert_eq!(agy_json["deslop-guard"]["enabled"], true);
+        assert!(agy_json["deslop-guard"]["PostToolUse"].is_array());
+        assert!(agy_json["deslop-guard"]["Stop"].is_array());
+
+        // Verify existing git pre-commit hook is preserved and appended, not overwritten.
+        fs::create_dir_all(dir.join(".git/hooks")).unwrap();
+        fs::write(
+            dir.join(".git/hooks/pre-commit"),
+            "#!/usr/bin/env sh\necho custom\n",
+        )
+        .unwrap();
+        let git_upd = install_hooks(&dir, HookProvider::Git, HookMode::Apply).unwrap();
+        assert_eq!(git_upd.actions[0].status, "updated");
+        let hook_body = fs::read_to_string(dir.join(".git/hooks/pre-commit")).unwrap();
+        assert!(hook_body.contains("echo custom"));
+        assert!(hook_body.contains("deslop check --changed --strict"));
+
         let second = install_hooks(&dir, HookProvider::All, HookMode::Apply).unwrap();
-        assert!(
-            second
-                .actions
-                .iter()
-                .filter(|a| a.provider != "git")
-                .all(|a| a.status == "unchanged")
-        );
+        assert!(second.actions.iter().all(|a| a.status == "unchanged"));
 
         let _ = fs::remove_dir_all(&dir);
     }
