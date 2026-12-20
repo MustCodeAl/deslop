@@ -307,7 +307,7 @@ fn parse_tokensave_item(root: &Path, item: &Value) -> Option<Finding> {
         .unwrap_or(1)
         .max(1);
     let severity = parse_severity(first_str(obj, &["severity", "level"]).unwrap_or("warning"));
-    let what = build_tokensave_what(obj, raw_code);
+    let what = build_tokensave_what(obj);
     let snippet = first_str(obj, &["identity", "symbol", "name"])
         .unwrap_or("")
         .to_string();
@@ -328,11 +328,16 @@ fn parse_tokensave_item(root: &Path, item: &Value) -> Option<Finding> {
     })
 }
 
-fn build_tokensave_what(obj: &serde_json::Map<String, Value>, code: &str) -> String {
+fn build_tokensave_what(obj: &serde_json::Map<String, Value>) -> String {
     if let Some(msg) = first_str(obj, &["message", "what", "description"]) {
         return msg.to_string();
     }
     let status = first_str(obj, &["classification", "status"]).unwrap_or("regression");
+    let badge = if status.eq_ignore_ascii_case("new") {
+        "+"
+    } else {
+        "↑"
+    };
     let ident = first_str(obj, &["identity", "symbol", "name"]).unwrap_or("symbol");
     let conf = first_str(obj, &["confidence"]).unwrap_or("");
     let conf_note = if conf == "unmatched" {
@@ -343,10 +348,8 @@ fn build_tokensave_what(obj: &serde_json::Map<String, Value>, code: &str) -> Str
     let base_val = obj.get("base_value").or_else(|| obj.get("base"));
     let target_val = obj.get("target_value").or_else(|| obj.get("target"));
     match (base_val, target_val) {
-        (Some(b), Some(t)) => {
-            format!("tokensave {status} ({code}) on '{ident}': {b} -> {t}{conf_note}.")
-        }
-        _ => format!("tokensave {status} ({code}) on '{ident}'{conf_note}."),
+        (Some(b), Some(t)) => format!("{badge} '{ident}': {b} -> {t}{conf_note}"),
+        _ => format!("{badge} '{ident}'{conf_note}"),
     }
 }
 

@@ -2,14 +2,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::batch_hints::finding_priority;
+use crate::organize::{GroupBy, classify_finding, group_key};
+use crate::render_batch::render_batch_plan;
+use crate::render_opts::{RenderOptions, Verbosity, priority_tone, score_colored};
+use crate::render_verbose::render_verbose_group;
 use core_contract::types::{AuditSummary, Finding, Severity};
 use core_io::{Style, Tone, sanitize_terminal_text};
-use serde_json::Value;
-
-use crate::batch_hints::{build_batch_hints, finding_priority};
-use crate::concurrency::build_concurrency_plan_json;
-use crate::organize::{GroupBy, classify_finding, group_key};
-use crate::render_opts::{RenderOptions, Verbosity, priority_tone, score_colored};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LocMode {
@@ -31,14 +30,31 @@ pub(crate) fn render_check_human(
         return render_check_quiet(style, findings, summary, opts.group_by);
     }
 
+    let fp_total = findings
+        .iter()
+        .filter(|f| classify_finding(f).possible_false_positive)
+        .count();
+
+    let has_new = findings.iter().any(|f| f.what.starts_with("+ "));
+    let has_worsened = findings.iter().any(|f| f.what.starts_with("↑ "));
+    let mut legend_parts = vec![
+        "ERROR=blocking",
+        "WARN=review",
+        "P0-P3=priority (0=highest)",
+    ];
+    if has_new {
+        legend_parts.push("+=new");
+    }
+    if has_worsened {
+        legend_parts.push("↑=worsened");
+    }
+    if fp_total > 0 {
+        legend_parts.push("~=likely false positive");
+    }
+    let legend = format!("Legend: {}", legend_parts.join(" · "));
+
     let mut out = String::new();
-    out.push_str(&format!(
-        "{}\n\n",
-        style.paint(
-            Tone::Dim,
-            "Legend: ERROR=blocking · WARN=review · P0-P3=priority (0=highest)"
-        )
-    ));
+    out.push_str(&format!("{}\n\n", style.paint(Tone::Dim, &legend)));
 
     if opts.group_by == GroupBy::Rule {
         render_rule_grouped_human(&mut out, style, findings, opts.verbosity);
@@ -62,26 +78,11 @@ pub(crate) fn render_check_human(
                 style.paint(Tone::CyanBold, &sanitize_terminal_text(&bucket)),
             ));
             render_bucket_rules(&mut out, style, &items, loc_mode, opts.verbosity);
-            out.push('\n');
+            out.push_str("\n\n");
         }
     }
 
-    if opts.verbosity == Verbosity::Verbose {
-        render_batch_section(&mut out, style, findings);
-        let plan = build_concurrency_plan_json(findings);
-        if let Some(waves) = plan.get("total_waves").and_then(Value::as_u64) {
-            let max_p = plan
-                .get("max_parallel_agents")
-                .and_then(Value::as_u64)
-                .unwrap_or(1);
-            out.push_str(&format!(
-                "{} {} wave(s), max {} parallel agent(s)\n",
-                style.paint(Tone::BlueBold, "Concurrency:"),
-                style.paint(Tone::Bold, &waves.to_string()),
-                style.paint(Tone::CyanBold, &max_p.to_string()),
-            ));
-        }
-    }
+    render_batch_plan(&mut out, style, findings, opts.verbosity);
 
     let verdict = if summary.errors > 0 {
         style.paint(Tone::RedBold, "FAIL")
@@ -89,6 +90,14 @@ pub(crate) fn render_check_human(
         style.paint(Tone::YellowBold, "WARN")
     };
     let counts = format_counts(style, summary.errors, summary.warnings);
+    let fp_part = if fp_total > 0 {
+        format!(
+            " {}",
+            style.paint(Tone::Magenta, &format!("({fp_total} likely-fp)"))
+        )
+    } else {
+        String::new()
+    };
     let waived_part = if summary.waived_count > 0 {
         format!(
             " · {}",
@@ -104,7 +113,7 @@ pub(crate) fn render_check_human(
         &format!("{}/100", summary.score),
     );
     out.push_str(&format!(
-        "{verdict}  {counts}{waived_part} · {} files · {} ms · score {score_str}\n",
+        "{verdict}  {counts}{fp_part}{waived_part} · {} files · {} ms · score {score_str}\n",
         style.paint(Tone::Cyan, &summary.files_scanned.to_string()),
         style.paint(Tone::Dim, &summary.duration_ms.to_string()),
     ));
@@ -121,18 +130,24 @@ pub(crate) fn render_check_human(
     out
 }
 
-/// Renders all findings grouped by unique `rule_id` (zero repeated rule names or fixes).
+/// Renders all findings grouped by unique `rule_id` so `why`, `fix`, and `complexity` appear once.
 fn render_rule_grouped_human(
     out: &mut String,
     style: Style,
     findings: &[Finding],
     verbosity: Verbosity,
 ) {
-    let mut by_rule: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+    let mut by_rule: BTreeMap<(&str, &str), Vec<&Finding>> = BTreeMap::new();
     for f in findings {
-        by_rule.entry(f.rule_id.as_str()).or_default().push(f);
+        by_rule
+            .entry((f.rule_id.as_str(), f.fix.trim()))
+            .or_default()
+            .push(f);
     }
     let mut groups: Vec<Vec<&Finding>> = by_rule.into_values().collect();
+    for group in &mut groups {
+        group.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.line.cmp(&b.line)));
+    }
     groups.sort_by(|a, b| {
         finding_priority(a[0])
             .1
@@ -141,13 +156,16 @@ fn render_rule_grouped_human(
             .then_with(|| a[0].rule_id.cmp(&b[0].rule_id))
     });
 
-    for group in groups {
-        render_rule_entry(out, style, &group, LocMode::FileAndLine, "", verbosity);
+    for (idx, group) in groups.iter().enumerate() {
+        if idx > 0 {
+            out.push_str("\n\n");
+        }
+        render_rule_entry(out, style, group, LocMode::FileAndLine, "", verbosity);
     }
-    out.push('\n');
+    out.push_str("\n\n");
 }
 
-/// Groups findings within a bucket by `rule_id` so identical issues share one header and one fix.
+/// Groups findings within a bucket by `rule_id` so identical issues share `why` and `fix`.
 fn render_bucket_rules(
     out: &mut String,
     style: Style,
@@ -164,8 +182,11 @@ fn render_bucket_rules(
         }
     }
 
-    for (_, group) in by_rule {
-        render_rule_entry(out, style, &group, loc_mode, "  ", verbosity);
+    for (idx, (_, group)) in by_rule.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        render_rule_entry(out, style, group, loc_mode, "  ", verbosity);
     }
 }
 
@@ -177,6 +198,10 @@ fn render_rule_entry(
     indent: &str,
     verbosity: Verbosity,
 ) {
+    if verbosity == Verbosity::Verbose {
+        render_verbose_group(out, style, group, indent);
+        return;
+    }
     let first = group[0];
     let (prio, _, _) = finding_priority(first);
     let fac = classify_finding(first);
@@ -184,89 +209,78 @@ fn render_rule_entry(
         Severity::Error => style.paint(Tone::RedBold, "ERROR"),
         Severity::Warning => style.paint(Tone::YellowBold, "WARN"),
     };
-    let tool_tag = if fac.tool != "deslop" {
-        format!(" {}", style.paint(Tone::Blue, &format!("[{}]", fac.tool)))
+    let meta_summary = if fac.tool != "deslop" {
+        format!("{} · {} · {}", group.len(), fac.complexity, fac.tool)
     } else {
-        String::new()
+        format!("{} · {}", group.len(), fac.complexity)
     };
+    out.push_str(&format!(
+        "{indent}{sev} {} {} {}\n",
+        style.paint(priority_tone(prio), prio),
+        style.paint(Tone::Bold, &first.rule_id),
+        style.paint(Tone::Blue, &format!("({meta_summary})")),
+    ));
 
-    if group.len() == 1 {
-        let loc = if loc_mode == LocMode::LineOnly {
-            format!(":{}", style.paint(Tone::Bold, &first.line.to_string()))
-        } else {
-            format!(
-                "{}:{}",
-                style.paint(Tone::Cyan, &sanitize_terminal_text(&first.file)),
-                style.paint(Tone::Bold, &first.line.to_string())
-            )
-        };
+    let first_why = first.why.trim();
+    let shared_why = !first_why.is_empty() && group.iter().all(|f| f.why.trim() == first_why);
+    let first_fix = first.fix.trim();
+    let shared_fix = !first_fix.is_empty() && group.iter().all(|f| f.fix.trim() == first_fix);
+
+    if shared_why {
         out.push_str(&format!(
-            "{indent}{sev} {} {} {loc}{tool_tag} — {}\n",
-            style.paint(priority_tone(prio), prio),
-            style.paint(Tone::Bold, &first.rule_id),
-            sanitize_terminal_text(&first.what),
+            "{indent}  {} {}\n",
+            style.paint(Tone::Yellow, "why:"),
+            sanitize_terminal_text(first_why)
         ));
-    } else {
-        let locs = format_collapsed_locations(style, group, loc_mode);
-        out.push_str(&format!(
-            "{indent}{sev} {} {} {} · {locs}{tool_tag}\n",
-            style.paint(priority_tone(prio), prio),
-            style.paint(Tone::Bold, &first.rule_id),
-            style.paint(Tone::Dim, &format!("×{}", group.len())),
-        ));
-        if verbosity == Verbosity::Verbose {
-            for f in group {
-                let loc = if loc_mode == LocMode::LineOnly {
-                    format!(":{}", f.line)
-                } else {
-                    format!("{}:{}", sanitize_terminal_text(&f.file), f.line)
-                };
-                out.push_str(&format!(
-                    "{indent}  {} {}\n",
-                    style.paint(Tone::Cyan, &loc),
-                    sanitize_terminal_text(&f.what),
-                ));
-            }
-        }
     }
-
-    if !first.fix.trim().is_empty() {
+    if shared_fix {
         out.push_str(&format!(
             "{indent}  {} {}\n",
             style.paint(Tone::GreenBold, "fix:"),
-            style.paint(Tone::Green, &sanitize_terminal_text(&first.fix))
+            style.paint(Tone::Green, &sanitize_terminal_text(first_fix))
         ));
     }
+    if shared_why || shared_fix {
+        out.push('\n');
+    }
 
-    if verbosity == Verbosity::Verbose {
-        if !first.why.trim().is_empty() {
+    for f in group {
+        let item_fac = classify_finding(f);
+        let loc = if loc_mode == LocMode::LineOnly {
+            format!(":{}", style.paint(Tone::Bold, &f.line.to_string()))
+        } else {
+            format!(
+                "{}:{}",
+                style.paint(Tone::Cyan, &sanitize_terminal_text(&f.file)),
+                style.paint(Tone::Bold, &f.line.to_string())
+            )
+        };
+        let fp_mark = if item_fac.possible_false_positive {
+            format!(" {}", style.paint(Tone::MagentaBold, "~"))
+        } else {
+            String::new()
+        };
+        let clean_what = if item_fac.possible_false_positive {
+            f.what.replace(" [unmatched rename/move]", "")
+        } else {
+            f.what.clone()
+        };
+        out.push_str(&format!(
+            "{indent}  - {loc}{fp_mark} — {}\n",
+            sanitize_terminal_text(clean_what.trim()),
+        ));
+        if !shared_why && !f.why.trim().is_empty() {
             out.push_str(&format!(
-                "{indent}  {} {}\n",
+                "{indent}      {} {}\n",
                 style.paint(Tone::Yellow, "why:"),
-                sanitize_terminal_text(&first.why)
+                sanitize_terminal_text(f.why.trim())
             ));
         }
-        out.push_str(&format!(
-            "{indent}  {} {}\n",
-            style.paint(Tone::Dim, "meta:"),
-            style.paint(
-                Tone::Blue,
-                &format!(
-                    "type={} ws={} dir={} stage={} complexity={} cert={}",
-                    fac.finding_type,
-                    fac.workspace,
-                    fac.directory,
-                    fac.stage,
-                    fac.complexity,
-                    fac.certainty
-                )
-            )
-        ));
-        if group.len() == 1 && !first.snippet.trim().is_empty() {
+        if !shared_fix && !f.fix.trim().is_empty() {
             out.push_str(&format!(
-                "{indent}  {} {}\n",
-                style.paint(Tone::Dim, "code:"),
-                style.paint(Tone::Dim, &sanitize_terminal_text(first.snippet.trim()))
+                "{indent}      {} {}\n",
+                style.paint(Tone::GreenBold, "fix:"),
+                style.paint(Tone::Green, &sanitize_terminal_text(f.fix.trim()))
             ));
         }
     }
@@ -390,39 +404,6 @@ fn render_check_quiet(
         summary.duration_ms
     ));
     out
-}
-
-fn render_batch_section(out: &mut String, style: Style, findings: &[Finding]) {
-    let hints = build_batch_hints(findings);
-    let repeatable: Vec<_> = hints.iter().filter(|h| h.count >= 2).collect();
-    if repeatable.is_empty() {
-        return;
-    }
-    out.push_str(&format!(
-        "{} {}\n",
-        style.paint(Tone::BlueBold, "▸"),
-        style.paint(Tone::Bold, "Batch-Edit Hints")
-    ));
-    for h in repeatable {
-        let locs: Vec<String> = h
-            .targets
-            .iter()
-            .map(|t| {
-                let ls: Vec<String> = t.lines.iter().map(ToString::to_string).collect();
-                format!("{}:{}", t.file, ls.join(","))
-            })
-            .collect();
-        out.push_str(&format!(
-            "  {} {} {} ({}) -> {} | {}\n",
-            style.paint(priority_tone(h.priority), h.priority),
-            style.paint(Tone::Bold, &h.rule_id),
-            style.paint(Tone::Dim, &format!("×{}", h.count)),
-            style.paint(Tone::Cyan, h.strategy),
-            style.paint(Tone::Cyan, &locs.join("; ")),
-            style.paint(Tone::Green, &sanitize_terminal_text(&h.fix)),
-        ));
-    }
-    out.push('\n');
 }
 
 fn group_findings_sorted<'a>(

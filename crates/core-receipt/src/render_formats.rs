@@ -203,12 +203,13 @@ pub(crate) fn render_check_compact(findings: &[Finding], summary: &AuditSummary)
 }
 
 fn collapse_by_rule<'a>(items: &[&'a Finding]) -> Vec<Vec<&'a Finding>> {
-    let mut by_rule: Vec<(&str, Vec<&'a Finding>)> = Vec::new();
+    let mut by_rule: Vec<((&str, &str), Vec<&'a Finding>)> = Vec::new();
     for &f in items {
-        if let Some((_, list)) = by_rule.iter_mut().find(|(id, _)| *id == f.rule_id.as_str()) {
+        let key = (f.rule_id.as_str(), f.fix.trim());
+        if let Some((_, list)) = by_rule.iter_mut().find(|(k, _)| *k == key) {
             list.push(f);
         } else {
-            by_rule.push((f.rule_id.as_str(), vec![f]));
+            by_rule.push((key, vec![f]));
         }
     }
     by_rule.into_iter().map(|(_, list)| list).collect()
