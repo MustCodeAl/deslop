@@ -68,9 +68,10 @@ fn cli_check_catches_bad_rust_and_passes_clean_rust() {
     assert_eq!(bad.status.code(), Some(2));
     let out = String::from_utf8_lossy(&bad.stdout);
     assert!(out.contains("RUST_PROD_UNWRAP"));
-    assert!(out.contains("What:"));
-    assert!(out.contains("Why :"));
-    assert!(out.contains("Fix :"));
+    assert!(out.contains("Legend:"));
+    assert!(out.contains("ERROR"));
+    assert!(out.contains("fix:"));
+    assert!(!out.contains("possible-fp"));
 
     fs::write(
         dir.join("src/main.rs"),

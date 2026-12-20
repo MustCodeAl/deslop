@@ -9,7 +9,7 @@ use crate::batch_hints::finding_priority;
 use crate::organize::{classify_finding, group_key};
 use crate::render_opts::{RenderOptions, Verbosity, finding_to_json};
 
-/// Renders findings as clean, grouped GitHub-flavored Markdown tables.
+/// Renders findings as clean, grouped GitHub-flavored Markdown tables with same-rule collapsing.
 #[must_use]
 pub(crate) fn render_check_markdown(
     findings: &[Finding],
@@ -17,10 +17,6 @@ pub(crate) fn render_check_markdown(
     opts: &RenderOptions,
 ) -> String {
     let mut out = String::new();
-    let fp_total = findings
-        .iter()
-        .filter(|f| classify_finding(f).possible_false_positive)
-        .count();
     let verdict = if summary.errors > 0 {
         "FAIL"
     } else if summary.warnings > 0 {
@@ -28,14 +24,10 @@ pub(crate) fn render_check_markdown(
     } else {
         "PASS"
     };
+    let counts = plain_counts(summary.errors, summary.warnings);
     out.push_str(&format!(
-        "## deslop {verdict} — score {}/100 ({}E · {}W · {}FP? · {} files · {}ms)\n\n",
-        summary.score,
-        summary.errors,
-        summary.warnings,
-        fp_total,
-        summary.files_scanned,
-        summary.duration_ms
+        "## deslop {verdict} — {counts} · score {}/100 ({} files · {}ms)\n\n",
+        summary.score, summary.files_scanned, summary.duration_ms
     ));
     if findings.is_empty() {
         out.push_str("_Zero active findings._\n");
@@ -63,39 +55,39 @@ pub(crate) fn render_check_markdown(
             escape_md(&bucket),
             items.len()
         ));
-        if opts.verbosity == Verbosity::Quiet {
-            out.push_str("| Prio | Sev | Rule | Loc | Fix |\n|---|---|---|---|---|\n");
-            for f in items {
-                let (prio, _, _) = finding_priority(f);
-                let sev = short_sev(f.severity);
+        let collapsed = collapse_by_rule(&items);
+        if opts.verbosity == Verbosity::Verbose {
+            out.push_str(
+                "| Prio | Sev | Rule | Count | Locations | Type | Tool | Fix |\n|---|---|---|---:|---|---|---|---|\n",
+            );
+            for group in collapsed {
+                let first = group[0];
+                let (prio, _, _) = finding_priority(first);
+                let fac = classify_finding(first);
+                let locs = collapsed_locs_plain(&group);
                 out.push_str(&format!(
-                    "| {prio} | {sev} | `{}` | `{}:{}` | {} |\n",
-                    escape_md(&f.rule_id),
-                    escape_md(&f.file),
-                    f.line,
-                    escape_md(&f.fix),
+                    "| {prio} | {} | `{}` | {} | `{}` | {} | {} | {} |\n",
+                    sev_word(first.severity),
+                    escape_md(&first.rule_id),
+                    group.len(),
+                    escape_md(&locs),
+                    fac.finding_type,
+                    fac.tool,
+                    escape_md(&first.fix),
                 ));
             }
         } else {
-            out.push_str("| Prio | Sev | Rule | Loc | Type | Tool | Cert | FP? | Fix |\n|---|---|---|---|---|---|---|---|---|\n");
-            for f in items {
-                let (prio, _, _) = finding_priority(f);
-                let fac = classify_finding(f);
-                let sev = short_sev(f.severity);
-                let fp = if fac.possible_false_positive {
-                    "possible"
-                } else {
-                    "no"
-                };
+            out.push_str("| Prio | Sev | Rule | Locations | Fix |\n|---|---|---|---|---|\n");
+            for group in collapsed {
+                let first = group[0];
+                let (prio, _, _) = finding_priority(first);
+                let locs = collapsed_locs_plain(&group);
                 out.push_str(&format!(
-                    "| {prio} | {sev} | `{}` | `{}:{}` | {} | {} | {} | {fp} | {} |\n",
-                    escape_md(&f.rule_id),
-                    escape_md(&f.file),
-                    f.line,
-                    fac.finding_type,
-                    fac.tool,
-                    fac.certainty,
-                    escape_md(&f.fix),
+                    "| {prio} | {} | `{}` | `{}` | {} |\n",
+                    sev_word(first.severity),
+                    escape_md(&first.rule_id),
+                    escape_md(&locs),
+                    escape_md(&first.fix),
                 ));
             }
         }
@@ -142,35 +134,31 @@ pub(crate) fn render_check_jsonl(
 pub(crate) fn render_check_tsv(findings: &[Finding], opts: &RenderOptions) -> String {
     let mut out = String::new();
     if opts.verbosity == Verbosity::Quiet {
-        out.push_str("prio\tsev\trule_id\tfile\tline\tcert\tfp\tfix\n");
-        for f in findings {
-            let (prio, _, _) = finding_priority(f);
-            let fac = classify_finding(f);
+        out.push_str("prio\tsev\trule_id\tlocations\tfix\n");
+        let refs: Vec<&Finding> = findings.iter().collect();
+        for group in collapse_by_rule(&refs) {
+            let first = group[0];
+            let (prio, _, _) = finding_priority(first);
             out.push_str(&format!(
-                "{prio}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-                short_sev(f.severity),
-                clean_tsv(&f.rule_id),
-                clean_tsv(&f.file),
-                f.line,
-                fac.certainty,
-                if fac.possible_false_positive {
-                    "fp?"
-                } else {
-                    "real"
-                },
-                clean_tsv(&f.fix),
+                "{prio}\t{}\t{}\t{}\t{}\n",
+                sev_word(first.severity),
+                clean_tsv(&first.rule_id),
+                clean_tsv(&collapsed_locs_plain(&group)),
+                clean_tsv(&first.fix),
             ));
         }
         return out;
     }
 
-    out.push_str("prio\tsev\trule_id\ttype\ttool\tlang\tstage\tcomplexity\tcert\tfp\tworkspace\tdirectory\tfile\tline\twhat\tfix\n");
+    out.push_str(
+        "prio\tsev\trule_id\ttype\ttool\tlang\tstage\tcomplexity\tcert\tworkspace\tfile\tline\twhat\tfix\n",
+    );
     for f in findings {
         let (prio, _, _) = finding_priority(f);
         let fac = classify_finding(f);
         out.push_str(&format!(
-            "{prio}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-            short_sev(f.severity),
+            "{prio}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            sev_word(f.severity),
             clean_tsv(&f.rule_id),
             fac.finding_type,
             fac.tool,
@@ -178,13 +166,7 @@ pub(crate) fn render_check_tsv(findings: &[Finding], opts: &RenderOptions) -> St
             fac.stage,
             fac.complexity,
             fac.certainty,
-            if fac.possible_false_positive {
-                "fp?"
-            } else {
-                "real"
-            },
             clean_tsv(&fac.workspace),
-            clean_tsv(&fac.directory),
             clean_tsv(&f.file),
             f.line,
             clean_tsv(&f.what),
@@ -194,40 +176,76 @@ pub(crate) fn render_check_tsv(findings: &[Finding], opts: &RenderOptions) -> St
     out
 }
 
-/// Renders findings in ultra-dense pipe-delimited format with a 1-line `#schema:` header.
+/// Renders findings in ultra-dense pipe-delimited format, collapsing identical rules with one fix.
 #[must_use]
 pub(crate) fn render_check_compact(findings: &[Finding], summary: &AuditSummary) -> String {
-    let mut out = String::from("#schema:sev|prio|rule|file:line|tool|cert|fp|fix\n");
-    for f in findings {
-        let (prio, _, _) = finding_priority(f);
-        let fac = classify_finding(f);
+    let mut out = String::from("#schema:sev|prio|rule|locations|fix\n");
+    let refs: Vec<&Finding> = findings.iter().collect();
+    for group in collapse_by_rule(&refs) {
+        let first = group[0];
+        let (prio, _, _) = finding_priority(first);
         out.push_str(&format!(
-            "{}|{prio}|{}|{}:{}|{}|{}|{}|{}\n",
-            short_sev(f.severity),
-            clean_pipe(&f.rule_id),
-            clean_pipe(&f.file),
-            f.line,
-            fac.tool,
-            fac.certainty,
-            if fac.possible_false_positive {
-                "fp?"
-            } else {
-                "real"
-            },
-            clean_pipe(&f.fix),
+            "{}|{prio}|{}|{}|{}\n",
+            sev_word(first.severity),
+            clean_pipe(&first.rule_id),
+            clean_pipe(&collapsed_locs_plain(&group)),
+            clean_pipe(&first.fix),
         ));
     }
     out.push_str(&format!(
-        "#summary:{}E|{}W|score:{}/100|files:{}|{}ms\n",
-        summary.errors, summary.warnings, summary.score, summary.files_scanned, summary.duration_ms
+        "#summary:{}|score:{}/100|files:{}|{}ms\n",
+        plain_counts(summary.errors, summary.warnings),
+        summary.score,
+        summary.files_scanned,
+        summary.duration_ms
     ));
     out
 }
 
-fn short_sev(sev: Severity) -> &'static str {
+fn collapse_by_rule<'a>(items: &[&'a Finding]) -> Vec<Vec<&'a Finding>> {
+    let mut by_rule: Vec<(&str, Vec<&'a Finding>)> = Vec::new();
+    for &f in items {
+        if let Some((_, list)) = by_rule.iter_mut().find(|(id, _)| *id == f.rule_id.as_str()) {
+            list.push(f);
+        } else {
+            by_rule.push((f.rule_id.as_str(), vec![f]));
+        }
+    }
+    by_rule.into_iter().map(|(_, list)| list).collect()
+}
+
+fn collapsed_locs_plain(group: &[&Finding]) -> String {
+    let mut by_file: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for f in group {
+        by_file.entry(f.file.as_str()).or_default().push(f.line);
+    }
+    by_file
+        .into_iter()
+        .map(|(file, mut lines)| {
+            lines.sort_unstable();
+            lines.dedup();
+            let ls: Vec<String> = lines.iter().map(ToString::to_string).collect();
+            format!("{}:{}", sanitize_terminal_text(file), ls.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn plain_counts(errs: usize, warns: usize) -> String {
+    let err_label = if errs == 1 { "error" } else { "errors" };
+    let warn_label = if warns == 1 { "warning" } else { "warnings" };
+    match (errs, warns) {
+        (0, 0) => "0 issues".to_string(),
+        (e, 0) => format!("{e} {err_label}"),
+        (0, w) => format!("{w} {warn_label}"),
+        (e, w) => format!("{e} {err_label}, {w} {warn_label}"),
+    }
+}
+
+fn sev_word(sev: Severity) -> &'static str {
     match sev {
-        Severity::Error => "ERR",
-        Severity::Warning => "WRN",
+        Severity::Error => "error",
+        Severity::Warning => "warn",
     }
 }
 

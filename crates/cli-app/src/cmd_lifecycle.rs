@@ -102,13 +102,13 @@ pub(crate) fn handle_status(
         write_out(&format!("{val:#}\n"));
     } else if format == OutputFormat::Markdown {
         write_out(&format!(
-            "## deslop status\n\n| Dimension | Value |\n|---|---|\n| Doctor | {doc_ok} ok · {doc_degraded} degraded · {doc_blocking} blocking |\n| Static D0 | score {score}/100 ({errors}E · {warnings}W · {fp_count}FP? · {files_scanned} files) |\n| Receipt | {receipt_status} |\n| Waivers | {} active ({expired_waivers} expired) |\n| AI Sync | {sync_state} |\n",
+            "## deslop status\n\n| Dimension | Value |\n|---|---|\n| Doctor | {doc_ok} ok · {doc_degraded} degraded · {doc_blocking} blocking |\n| Static D0 | score {score}/100 ({errors} errors · {warnings} warnings · {files_scanned} files) |\n| Receipt | {receipt_status} |\n| Waivers | {} active ({expired_waivers} expired) |\n| AI Sync | {sync_state} |\n",
             waivers.len()
         ));
     } else if verbosity == Verbosity::Quiet {
         let style = Style::stdout();
         write_out(&format!(
-            "{} doc:{doc_ok}/{doc_degraded}/{doc_blocking} d0:{errors}E/{warnings}W/{fp_count}FP score:{score}/100 rcpt:{receipt_status} wv:{}/{expired_waivers} sync:{sync_state}\n",
+            "{} doc:{doc_ok}/{doc_degraded}/{doc_blocking} d0:{errors}err/{warnings}warn score:{score}/100 rcpt:{receipt_status} wv:{}/{expired_waivers} sync:{sync_state}\n",
             style.paint(Tone::CyanBold, "STATUS"),
             waivers.len()
         ));
@@ -123,7 +123,7 @@ pub(crate) fn handle_status(
             style.paint(Tone::RedBold, &doc_blocking.to_string()),
         ));
         out.push_str(&format!(
-            "  {} score {} ({} · {} · {} · {} files)\n",
+            "  {} score {} ({} · {} · {} files)\n",
             style.paint(Tone::Dim, "Static  :"),
             style.paint(
                 if errors > 0 {
@@ -133,9 +133,8 @@ pub(crate) fn handle_status(
                 },
                 &format!("{score}/100")
             ),
-            style.paint(Tone::RedBold, &format!("{errors}E")),
-            style.paint(Tone::YellowBold, &format!("{warnings}W")),
-            style.paint(Tone::Magenta, &format!("{fp_count}FP?")),
+            style.paint(Tone::RedBold, &format!("{errors} errors")),
+            style.paint(Tone::YellowBold, &format!("{warnings} warnings")),
             files_scanned,
         ));
         out.push_str(&format!(

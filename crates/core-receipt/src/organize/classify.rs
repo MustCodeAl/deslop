@@ -197,19 +197,6 @@ pub(super) fn classify_certainty_and_fp(
             Some("warning in test, fixture, example, or generated path"),
         );
     }
-    let is_heuristic = id.contains("FAN_IN")
-        || id.contains("FAN_OUT")
-        || id.contains("SHALLOW")
-        || id.contains("COMPLEXITY")
-        || id.contains("CLONE")
-        || id.contains("DUP");
-    if is_heuristic && f.severity == Severity::Warning {
-        return (
-            "low",
-            true,
-            Some("heuristic metric warning; confirm real maintainability impact before editing"),
-        );
-    }
     if f.severity == Severity::Error
         || id.starts_with("SEC_")
         || id.contains("UNSAFE")
@@ -248,11 +235,13 @@ pub(super) fn extract_workspace(path: &str) -> String {
         first,
         "crates" | "packages" | "apps" | "services" | "libs" | "cmd" | "internal"
     ) && let Some(member) = parts.next()
+        && !member.is_empty()
     {
         return format!("{first}/{member}");
     }
-    if first == "src" || parts.next().is_none() {
-        return "root".to_string();
+    if first.contains('.') {
+        "workspace-root".to_string()
+    } else {
+        first.to_string()
     }
-    first.to_string()
 }

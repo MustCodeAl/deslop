@@ -95,7 +95,7 @@ pub(crate) fn convert_check_triage(
                 "Unknown `--group-by` value '{raw}'. Supported: type, file, directory, workspace, tool, severity, language, complexity, stage, certainty, false-positive, priority, rule."
             )
         })?,
-        None => GroupBy::File,
+        None => GroupBy::Rule,
     };
     let severity = match a.severity {
         Some(raw) => match raw.to_ascii_lowercase().as_str() {
