@@ -1,9 +1,11 @@
 //! AST-backed TypeScript/TSX D0 rule scanner built on `oxc_parser` with transparent lexical fallback.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use core_contract::types::Finding;
 use core_ratchet::reason::validate_reason;
+use core_scanner::alloc_util::LineIndex;
 use core_scanner::walker::ScannedFile;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -18,6 +20,26 @@ use oxc_syntax::scope::ScopeFlags;
 
 use crate::rules_catalog::build_ts_finding;
 
+thread_local! {
+    static TS_ALLOCATOR: RefCell<Allocator> = RefCell::new(Allocator::default());
+}
+
+/// Runs `f` with a thread-local `oxc_allocator::Allocator` arena, resetting it before
+/// and after each parse so Rayon worker threads reuse arena memory across files.
+pub(crate) fn with_ts_allocator<R>(f: impl FnOnce(&Allocator) -> R) -> R {
+    TS_ALLOCATOR.with(|cell| {
+        if let Ok(mut alloc) = cell.try_borrow_mut() {
+            alloc.reset();
+            let out = f(&alloc);
+            alloc.reset();
+            out
+        } else {
+            let alloc = Allocator::default();
+            f(&alloc)
+        }
+    })
+}
+
 /// Attempts `oxc_parser` AST evaluation on `raw`, returning `None` when syntax errors
 /// or panics occur so `scan_source` falls back cleanly to lexical checks.
 pub(crate) fn scan_ts_ast(
@@ -26,43 +48,23 @@ pub(crate) fn scan_ts_ast(
     raw_lines: &[&str],
 ) -> Option<Vec<Finding>> {
     let source_type = SourceType::from_path(&file.rel_path).unwrap_or_else(|_| SourceType::ts());
-    let allocator = Allocator::default();
-    let ret = Parser::new(&allocator, raw, source_type).parse();
-    if ret.panicked || !ret.errors.is_empty() {
-        return None;
-    }
-
-    let lines = LineIndex::new(raw);
-    let mut visitor = TsAstVisitor {
-        file,
-        raw_lines,
-        lines,
-        emitted: BTreeSet::new(),
-        findings: Vec::new(),
-    };
-    visitor.visit_program(&ret.program);
-    Some(visitor.findings)
-}
-
-struct LineIndex {
-    starts: Vec<usize>,
-}
-
-impl LineIndex {
-    fn new(raw: &str) -> Self {
-        let mut starts = Vec::with_capacity(128);
-        starts.push(0);
-        for (idx, _) in raw.match_indices('\n') {
-            starts.push(idx + 1);
+    with_ts_allocator(|allocator| {
+        let ret = Parser::new(allocator, raw, source_type).parse();
+        if ret.panicked || !ret.errors.is_empty() {
+            return None;
         }
-        Self { starts }
-    }
 
-    fn line_of(&self, offset: u32) -> usize {
-        self.starts
-            .partition_point(|&s| s <= offset as usize)
-            .max(1)
-    }
+        let lines = LineIndex::new(raw);
+        let mut visitor = TsAstVisitor {
+            file,
+            raw_lines,
+            lines,
+            emitted: BTreeSet::new(),
+            findings: Vec::new(),
+        };
+        visitor.visit_program(&ret.program);
+        Some(visitor.findings)
+    })
 }
 
 struct TsAstVisitor<'src> {
@@ -75,7 +77,7 @@ struct TsAstVisitor<'src> {
 
 impl TsAstVisitor<'_> {
     fn emit(&mut self, rule_id: &'static str, span_start: u32) {
-        let line_no = self.lines.line_of(span_start);
+        let line_no = self.lines.line_of(span_start as usize);
         if self.emitted.insert((rule_id, line_no)) {
             let snip = self
                 .raw_lines
@@ -192,7 +194,7 @@ impl TsAstVisitor<'_> {
             _ => false,
         };
         if inner_is_top {
-            let line_no = self.lines.line_of(span_start);
+            let line_no = self.lines.line_of(span_start as usize);
             if !has_ts_safety_comment(self.raw_lines, line_no) {
                 self.emit("TS_TYPE_LAUNDERING", span_start);
             }
