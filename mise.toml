@@ -1,0 +1,112 @@
+# mise-en-place configuration and project tasks for `deslop`
+# Run `mise tasks ls` to view all tasks or `mise run ci` for the full verification suite.
+
+[tools]
+rust = "1.100.1"
+# Optional: enable shared Cargo build cache via mr-boxington (`mise` 2026.9.2+):
+# rust = { version = "1.100.1", mr_boxington = true }
+# mr-boxington = "latest"
+
+[env]
+CARGO_TERM_COLOR = "auto"
+
+# --- Build & Install ---
+
+[tasks.build]
+description = "Build the debug workspace and deslop binary"
+alias = "b"
+sources = ["Cargo.toml", "Cargo.lock", "crates/**/*.rs", "crates/**/Cargo.toml"]
+outputs = ["target/debug/deslop"]
+run = "cargo build --workspace"
+
+[tasks."build:release"]
+description = "Build the optimized release binary (ThinLTO + mimalloc)"
+alias = "br"
+sources = ["Cargo.toml", "Cargo.lock", "crates/**/*.rs", "crates/**/Cargo.toml"]
+outputs = ["target/release/deslop"]
+run = "cargo build --release --bin deslop"
+
+[tasks.install]
+description = "Install the deslop CLI binary into Cargo's bin directory"
+run = "cargo install --path crates/cli-app --locked"
+
+# --- Formatting, Linting & Tests ---
+
+[tasks.fmt]
+description = "Format all Rust crates using rustfmt.toml (2024 style edition)"
+run = "cargo fmt --all"
+
+[tasks."fmt:check"]
+description = "Verify Rust formatting without modifying files"
+run = "cargo fmt --all -- --check"
+
+[tasks.clippy]
+description = "Run strict workspace Clippy checks across all targets"
+alias = "lint"
+run = "cargo clippy --workspace --all-targets -- -D warnings"
+
+[tasks.deny]
+description = "Verify dependency licenses, advisories, and bans via cargo-deny"
+run = "cargo deny check"
+
+[tasks.test]
+description = "Run the full Rust workspace test suite (prefers cargo-nextest when installed)"
+alias = "t"
+run = "if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace --no-tests=warn && cargo test --workspace --doc; else cargo test --workspace; fi"
+
+[tasks."test:doc-counts"]
+description = "Verify README.md and docs/ARCHITECTURE.md rule count parity"
+run = "cargo test -p cli-app --test doc_counts"
+
+[tasks."test:harness"]
+description = "Verify zero-drift parity between ai/ sources and generated agent harnesses"
+run = "cargo test -p ai-harness --test sync_test"
+
+# --- Self-Hosted deslop Workflows ---
+
+[tasks."deslop:check"]
+description = "Dogfood deslop against this repository with strict mode"
+alias = "check"
+run = "cargo run --quiet --bin deslop -- check --strict"
+
+[tasks."deslop:doctor"]
+description = "Probe local toolchains, mbx, mise, deslopfy, tokensave, and anti-slop"
+alias = "doctor"
+run = "cargo run --quiet --bin deslop -- doctor"
+
+[tasks."deslop:receipt"]
+description = "Generate a fresh verification receipt for this repository"
+run = "cargo run --quiet --bin deslop -- gate --phase post-build --receipt"
+
+[tasks."deslop:ai-sync"]
+description = "Regenerate all agent rules, skills, and plugin manifests from ai/"
+run = "cargo run --quiet --bin deslop -- ai sync"
+
+[tasks."deslop:ai-check"]
+description = "Verify generated agent harnesses match ai/ without drift"
+run = "cargo run --quiet --bin deslop -- ai sync --check"
+
+[tasks."deslop:mcp-install"]
+description = "Install the deslop MCP server config for all supported agent providers"
+run = "cargo run --quiet --bin deslop -- mcp install --provider all"
+
+# --- Composite Workflows ---
+
+[tasks.pre-commit]
+description = "Fast local pre-commit check (format, clippy, harness & doc parity)"
+run = [
+  "cargo fmt --all -- --check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo test -p ai-harness --test sync_test",
+  "cargo test -p cli-app --test doc_counts",
+]
+
+[tasks.ci]
+description = "Full CI verification pipeline (format, clippy, tests, harness & deslop pre-pr)"
+run = [
+  "cargo fmt --all -- --check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace --no-tests=warn && cargo test --workspace --doc; else cargo test --workspace; fi",
+  "cargo run --quiet --bin deslop -- ai sync --check",
+  "cargo run --quiet --bin deslop -- check --strict",
+]

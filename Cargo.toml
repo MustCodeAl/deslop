@@ -4,9 +4,14 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
-rust-version = "1.85"
+rust-version = "1.100.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -51,6 +56,7 @@ pack-wire = { path = "crates/pack-wire" }
 ai-harness = { path = "crates/ai-harness" }
 mcp-server = { path = "crates/mcp-server" }
 ignore = "0.4"
+mimalloc = { version = "0.1", default-features = false }
 oxc_allocator = "0.75"
 oxc_ast = "0.75"
 oxc_ast_visit = "0.75"
@@ -65,4 +71,5 @@ syn = { version = "3", features = ["full", "visit"] }
 toml = "1"
 tree-sitter = "0.26"
 tree-sitter-go = "0.25"
+usage-rs = { version = "7.6", features = ["completions"] }
 wait-timeout = "0.2"
