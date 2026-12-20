@@ -1,213 +1,340 @@
-//! Subcommand argument parsers for `inspect`, `waive`, `deps`/`dsm`, `timings`, `ai`, and `selftest`.
+//! `usage-rs` argument structs and validators for `inspect`, `waive`, `deps`, `dsm`, `timings`, `ai`, `selftest`, and `completions`.
 
 use std::path::PathBuf;
 
+use ai_harness::hooks::{HookMode, HookProvider};
 use ai_harness::sync::SyncMode;
 use core_runner::selftest::SelftestKeepMode;
+use usage_rs::complete::Shell;
+use usage_rs::{Args, Subcommands};
 
-use crate::args_mcp::{CliOutput, req_val, unknown_flag};
+use crate::args_mcp::CliOutput;
 use crate::args_types::{Command, CrateContextMode};
 
-pub(crate) fn parse_inspect(args: &[String]) -> Result<Command, String> {
-    let mut root = PathBuf::from(".");
-    let mut receipt = PathBuf::from(".deslop/receipt.json");
-    let mut receipt_set = false;
-    let mut diff: Option<(PathBuf, PathBuf)> = None;
-    let mut output = CliOutput::Human;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "inspect")?),
-            "--json" => output = CliOutput::Json,
-            "--diff" => {
-                let Some(base_str) = args.get(i + 1).filter(|s| !s.starts_with('-')) else {
-                    return Err("Option `--diff` requires two receipt paths: `--diff <base-receipt.json> <head-receipt.json>`. Run `deslop inspect --help` for examples.".to_string());
-                };
-                let Some(head_str) = args.get(i + 2).filter(|s| !s.starts_with('-')) else {
-                    return Err("Option `--diff` requires two receipt paths: `--diff <base-receipt.json> <head-receipt.json>`. Run `deslop inspect --help` for examples.".to_string());
-                };
-                i += 2;
-                diff = Some((PathBuf::from(base_str), PathBuf::from(head_str)));
-            }
-            arg if !arg.starts_with('-') && !receipt_set => {
-                receipt = PathBuf::from(arg);
-                receipt_set = true;
-            }
-            arg if !arg.starts_with('-') => {
-                return Err(format!(
-                    "Unexpected positional argument '{arg}'. To compare two receipts, pass `--diff <base-receipt.json> <head-receipt.json>`. Run `deslop inspect --help`."
-                ));
-            }
-            bad => return Err(unknown_flag("inspect", bad)),
+/// Shared `--cwd` and `--json` flags.
+#[derive(Debug, Args)]
+pub(crate) struct RootOutputArgs {
+    /// Target repository directory (default: current directory `.`).
+    #[usage(long, default = ".")]
+    pub(crate) cwd: PathBuf,
+    /// Emit machine-readable JSON output.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `deslop inspect`.
+#[derive(Debug, Args)]
+pub(crate) struct InspectArgs {
+    /// Target repository directory (default: current directory `.`).
+    #[usage(long, default = ".")]
+    pub(crate) cwd: PathBuf,
+    /// Compare `<base-receipt.json>` vs. `<head-receipt.json>` and fail on regressions.
+    #[usage(long)]
+    pub(crate) diff: bool,
+    /// Emit structured JSON output.
+    #[usage(long)]
+    pub(crate) json: bool,
+    /// Receipt path (or `<base> <head>` when `--diff` is set).
+    pub(crate) paths: Vec<PathBuf>,
+}
+
+/// Arguments for `deslop waive`.
+#[derive(Debug, Args)]
+pub(crate) struct WaiveArgs {
+    /// Rule ID to waive (for example `RUST_CLONE_DENSITY`).
+    pub(crate) rule: Option<String>,
+    /// Technical justification explaining why this exception is safe (>= 12 chars).
+    #[usage(long)]
+    pub(crate) reason: Option<String>,
+    /// Limit waiver to a single workspace-relative POSIX file path.
+    #[usage(long)]
+    pub(crate) file: Option<String>,
+    /// Expiration date (`YYYY-MM-DD`) after which `CORE_EXPIRED_WAIVER` fails.
+    #[usage(long)]
+    pub(crate) expires: Option<String>,
+    /// Target repository directory (default: current directory `.`).
+    #[usage(long, default = ".")]
+    pub(crate) cwd: PathBuf,
+    /// Emit JSON record.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `deslop timings`.
+#[derive(Debug, Args)]
+pub(crate) struct TimingsArgs {
+    /// Target repository directory (default: current directory `.`).
+    #[usage(long, default = ".")]
+    pub(crate) cwd: PathBuf,
+    /// Explicit path to `cargo-timing*.html`.
+    #[usage(long)]
+    pub(crate) file: Option<PathBuf>,
+    /// Emit JSON report.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `deslop ai`.
+#[derive(Debug, Args)]
+pub(crate) struct AiArgs {
+    /// AI harness subcommand (`sync`, `review-copy`, or `crate-context`).
+    #[usage(subcommand)]
+    pub(crate) action: Option<AiSubcommand>,
+}
+
+/// Subcommands under `deslop ai`.
+#[derive(Debug, Subcommands)]
+pub(crate) enum AiSubcommand {
+    /// Generate or drift-check Antigravity, Claude Code, Codex, and Cursor plugin files.
+    Sync(AiSyncArgs),
+    /// Build a blinded copy-clarity review packet across help, rules, principles, and skills.
+    ReviewCopy(AiReviewCopyArgs),
+    /// Generate offline crate-context guidance or inspect a cached crate's `pub` API.
+    CrateContext(AiCrateContextArgs),
+    /// Install or preview verification hooks for Claude Code, Codex, Cursor, Antigravity, or Git.
+    Hooks(AiHooksArgs),
+}
+
+/// Arguments for `deslop ai sync`.
+#[derive(Debug, Args)]
+pub(crate) struct AiSyncArgs {
+    /// Output repository directory (default: current directory `.`).
+    #[usage(long)]
+    pub(crate) out: Option<PathBuf>,
+    /// Alias for `--out`.
+    #[usage(long)]
+    pub(crate) cwd: Option<PathBuf>,
+    /// Verify generated files match canonical `ai/` sources without modifying disk.
+    #[usage(long)]
+    pub(crate) check: bool,
+    /// Emit JSON report.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `deslop ai review-copy`.
+#[derive(Debug, Args)]
+pub(crate) struct AiReviewCopyArgs {
+    /// Emit JSON report.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `deslop ai crate-context`.
+#[derive(Debug, Args)]
+pub(crate) struct AiCrateContextArgs {
+    /// Target repository directory (default: current directory `.`).
+    #[usage(long, default = ".")]
+    pub(crate) cwd: PathBuf,
+    /// Inspect a workspace or cached `$CARGO_HOME` dependency's `pub` API offline.
+    #[usage(long = "crate")]
+    pub(crate) crate_name: Option<String>,
+    /// Write generated project context to `.deslop/crate-context.md`.
+    #[usage(long)]
+    pub(crate) write: bool,
+    /// Emit JSON report.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `deslop ai hooks`.
+#[derive(Debug, Args)]
+pub(crate) struct AiHooksArgs {
+    /// Target repository directory (default: current directory `.`).
+    #[usage(long, default = ".")]
+    pub(crate) cwd: PathBuf,
+    /// Target client: `claude`, `codex`, `cursor`, `antigravity`, `git`, or `all` (default: `all`).
+    #[usage(long, default = "all")]
+    pub(crate) provider: String,
+    /// Preview hook changes without writing to disk.
+    #[usage(long)]
+    pub(crate) dry_run: bool,
+    /// Emit JSON report.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `deslop selftest`.
+#[derive(Debug, Args)]
+pub(crate) struct SelftestArgs {
+    /// Preserve the temporary scratch directory on disk for manual inspection.
+    #[usage(long)]
+    pub(crate) keep: bool,
+    /// Emit structured JSON report.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `deslop completions`.
+#[derive(Debug, Args)]
+pub(crate) struct CompletionsArgs {
+    /// Target shell: `bash`, `zsh`, `fish`, `powershell`, or `elvish`.
+    pub(crate) shell: String,
+}
+
+pub(crate) fn convert_inspect(args: InspectArgs) -> Result<Command, String> {
+    let output = if args.json {
+        CliOutput::Json
+    } else {
+        CliOutput::Human
+    };
+    if args.diff {
+        let mut iter = args.paths.into_iter();
+        let Some(base) = iter.next() else {
+            return Err("Option `--diff` requires two receipt paths: `--diff <base-receipt.json> <head-receipt.json>`. Run `deslop inspect --help` for examples.".to_string());
+        };
+        let Some(head) = iter.next() else {
+            return Err("Option `--diff` requires two receipt paths: `--diff <base-receipt.json> <head-receipt.json>`. Run `deslop inspect --help` for examples.".to_string());
+        };
+        if let Some(extra) = iter.next() {
+            return Err(format!(
+                "Unexpected positional argument '{}'. `--diff` expects exactly two receipt paths. Run `deslop inspect --help`.",
+                extra.display()
+            ));
         }
-        i += 1;
+        return Ok(Command::Inspect {
+            root: args.cwd,
+            receipt: PathBuf::from(".deslop/receipt.json"),
+            diff: Some((base, head)),
+            output,
+        });
+    }
+
+    let mut iter = args.paths.into_iter();
+    let receipt = iter
+        .next()
+        .unwrap_or_else(|| PathBuf::from(".deslop/receipt.json"));
+    if let Some(extra) = iter.next() {
+        return Err(format!(
+            "Unexpected positional argument '{}'. To compare two receipts, pass `--diff <base-receipt.json> <head-receipt.json>`. Run `deslop inspect --help`.",
+            extra.display()
+        ));
     }
     Ok(Command::Inspect {
-        root,
+        root: args.cwd,
         receipt,
-        diff,
+        diff: None,
         output,
     })
 }
 
-pub(crate) fn parse_waive(args: &[String]) -> Result<Command, String> {
-    let mut root = PathBuf::from(".");
-    let mut rule: Option<String> = None;
-    let mut reason: Option<String> = None;
-    let mut file: Option<String> = None;
-    let mut expires_on: Option<String> = None;
-    let mut output = CliOutput::Human;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "waive")?),
-            "--reason" => reason = Some(req_val(args, &mut i, "--reason", "waive")?.to_string()),
-            "--file" => file = Some(req_val(args, &mut i, "--file", "waive")?.to_string()),
-            "--expires" => {
-                expires_on = Some(req_val(args, &mut i, "--expires", "waive")?.to_string());
-            }
-            "--json" => output = CliOutput::Json,
-            arg if !arg.starts_with('-') && rule.is_none() => rule = Some(arg.to_string()),
-            arg if !arg.starts_with('-') => {
-                return Err(format!(
-                    "Unexpected positional argument '{arg}' (rule ID was already set). Run `deslop waive --help` to see usage."
-                ));
-            }
-            bad => return Err(unknown_flag("waive", bad)),
-        }
-        i += 1;
-    }
-    let rule_id = rule.ok_or_else(|| {
+pub(crate) fn convert_waive(args: WaiveArgs) -> Result<Command, String> {
+    let rule = args.rule.ok_or_else(|| {
         "Missing <RULE_ID>. Usage: `deslop waive <RULE_ID> --reason \"<explanation >= 12 chars>\"`. Run `deslop waive --help` for examples."
             .to_string()
     })?;
-    let reason_text = reason.ok_or_else(|| {
+    let reason = args.reason.ok_or_else(|| {
         "Missing `--reason`. You must explain the invariant or constraint justifying this waiver (for example: `--reason \"Verified non-empty by parser invariant above\"`)."
             .to_string()
     })?;
     Ok(Command::Waive {
-        root,
-        rule: rule_id,
-        reason: reason_text,
-        file,
-        expires_on,
-        output,
+        root: args.cwd,
+        rule,
+        reason,
+        file: args.file,
+        expires_on: args.expires,
+        output: if args.json {
+            CliOutput::Json
+        } else {
+            CliOutput::Human
+        },
     })
 }
 
-pub(crate) fn parse_root_and_output(
-    args: &[String],
-    cmd: &str,
-) -> Result<(PathBuf, CliOutput), String> {
-    let mut root = PathBuf::from(".");
-    let mut output = CliOutput::Human;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", cmd)?),
-            "--json" => output = CliOutput::Json,
-            bad => return Err(unknown_flag(cmd, bad)),
-        }
-        i += 1;
-    }
-    Ok((root, output))
-}
-
-pub(crate) fn parse_timings(args: &[String]) -> Result<Command, String> {
-    let mut root = PathBuf::from(".");
-    let mut file: Option<PathBuf> = None;
-    let mut output = CliOutput::Human;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "timings")?),
-            "--file" => file = Some(PathBuf::from(req_val(args, &mut i, "--file", "timings")?)),
-            "--json" => output = CliOutput::Json,
-            bad => return Err(unknown_flag("timings", bad)),
-        }
-        i += 1;
-    }
-    Ok(Command::Timings { root, file, output })
-}
-
-pub(crate) fn parse_ai(args: &[String]) -> Result<Command, String> {
-    let Some(sub) = args.first().map(String::as_str) else {
+pub(crate) fn convert_ai(args: AiArgs) -> Result<Command, String> {
+    let Some(sub) = args.action else {
         return Err(
             "Missing `ai` subcommand. Expected `deslop ai sync`, `deslop ai review-copy`, or `deslop ai crate-context`. Run `deslop ai --help` for usage."
                 .to_string(),
         );
     };
-    let rest = &args[1..];
     match sub {
-        "sync" => {
-            let mut out = PathBuf::from(".");
-            let mut mode = SyncMode::Write;
-            let mut output = CliOutput::Human;
-            let mut i = 0;
-            while i < rest.len() {
-                match rest[i].as_str() {
-                    "--out" | "--cwd" => {
-                        let flag = rest[i].as_str();
-                        out = PathBuf::from(req_val(rest, &mut i, flag, "ai")?);
-                    }
-                    "--check" => mode = SyncMode::Check,
-                    "--json" => output = CliOutput::Json,
-                    bad => return Err(unknown_flag("ai", bad)),
-                }
-                i += 1;
-            }
-            Ok(Command::AiSync { out, mode, output })
+        AiSubcommand::Sync(s) => Ok(Command::AiSync {
+            out: s.out.or(s.cwd).unwrap_or_else(|| PathBuf::from(".")),
+            mode: if s.check {
+                SyncMode::Check
+            } else {
+                SyncMode::Write
+            },
+            output: if s.json {
+                CliOutput::Json
+            } else {
+                CliOutput::Human
+            },
+        }),
+        AiSubcommand::ReviewCopy(r) => Ok(Command::AiReviewCopy {
+            output: if r.json {
+                CliOutput::Json
+            } else {
+                CliOutput::Human
+            },
+        }),
+        AiSubcommand::CrateContext(c) => Ok(Command::AiCrateContext {
+            root: c.cwd,
+            crate_name: c.crate_name,
+            mode: if c.write {
+                CrateContextMode::WriteFile
+            } else {
+                CrateContextMode::PrintOnly
+            },
+            output: if c.json {
+                CliOutput::Json
+            } else {
+                CliOutput::Human
+            },
+        }),
+        AiSubcommand::Hooks(h) => {
+            let Some(provider) = HookProvider::parse(&h.provider) else {
+                return Err(format!(
+                    "Unknown hook provider '{}' for `deslop ai hooks`. Expected: claude, codex, cursor, antigravity, git, or all.",
+                    h.provider
+                ));
+            };
+            Ok(Command::AiHooks {
+                root: h.cwd,
+                provider,
+                mode: if h.dry_run {
+                    HookMode::DryRun
+                } else {
+                    HookMode::Apply
+                },
+                output: if h.json {
+                    CliOutput::Json
+                } else {
+                    CliOutput::Human
+                },
+            })
         }
-        "review-copy" => {
-            let mut output = CliOutput::Human;
-            for arg in rest {
-                match arg.as_str() {
-                    "--json" => output = CliOutput::Json,
-                    bad => return Err(unknown_flag("ai", bad)),
-                }
-            }
-            Ok(Command::AiReviewCopy { output })
-        }
-        "crate-context" => parse_ai_crate_context(rest),
-        other => Err(format!(
-            "Unknown `ai` subcommand '{other}'. Expected `sync`, `review-copy`, or `crate-context`. Run `deslop ai --help`."
-        )),
     }
 }
 
-pub(crate) fn parse_selftest(args: &[String]) -> Result<Command, String> {
-    let mut keep = SelftestKeepMode::Cleanup;
-    let mut output = CliOutput::Human;
-    for arg in args {
-        match arg.as_str() {
-            "--keep" => keep = SelftestKeepMode::Keep,
-            "--json" => output = CliOutput::Json,
-            bad => return Err(unknown_flag("selftest", bad)),
-        }
+pub(crate) fn convert_selftest(args: SelftestArgs) -> Command {
+    Command::Selftest {
+        keep: if args.keep {
+            SelftestKeepMode::Keep
+        } else {
+            SelftestKeepMode::Cleanup
+        },
+        output: if args.json {
+            CliOutput::Json
+        } else {
+            CliOutput::Human
+        },
     }
-    Ok(Command::Selftest { keep, output })
 }
 
-fn parse_ai_crate_context(rest: &[String]) -> Result<Command, String> {
-    let mut root = PathBuf::from(".");
-    let mut crate_name: Option<String> = None;
-    let mut mode = CrateContextMode::PrintOnly;
-    let mut output = CliOutput::Human;
-    let mut i = 0;
-    while i < rest.len() {
-        match rest[i].as_str() {
-            "--cwd" => root = PathBuf::from(req_val(rest, &mut i, "--cwd", "ai")?),
-            "--crate" => crate_name = Some(req_val(rest, &mut i, "--crate", "ai")?.to_string()),
-            "--write" => mode = CrateContextMode::WriteFile,
-            "--json" => output = CliOutput::Json,
-            bad => return Err(unknown_flag("ai", bad)),
+pub(crate) fn convert_completions(args: CompletionsArgs) -> Result<Command, String> {
+    let shell = match args.shell.to_ascii_lowercase().as_str() {
+        "bash" => Shell::Bash,
+        "zsh" => Shell::Zsh,
+        "fish" => Shell::Fish,
+        "powershell" | "pwsh" => Shell::PowerShell,
+        "elvish" => Shell::Elvish,
+        other => {
+            return Err(format!(
+                "Unknown shell '{other}' for `deslop completions`. Expected: bash, zsh, fish, powershell, or elvish."
+            ));
         }
-        i += 1;
-    }
-    Ok(Command::AiCrateContext {
-        root,
-        crate_name,
-        mode,
-        output,
-    })
+    };
+    Ok(Command::Completions { shell })
 }

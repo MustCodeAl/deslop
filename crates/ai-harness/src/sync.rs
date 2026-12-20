@@ -47,7 +47,7 @@ impl SyncReport {
     }
 }
 
-/// Generates or drift-checks plugin manifests, skills, Codex policies, and agents under `out_root`.
+/// Generates or drift-checks plugin manifests, Antigravity `.agents/` rules/manifests, skills, Codex policies, and agents under `out_root`.
 ///
 /// # Errors
 /// Returns a self-explanatory error if filesystem writes fail or if stale files exist.
@@ -103,13 +103,30 @@ fn build_expected_files() -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     map.insert("plugin.json".to_string(), render_antigravity_manifest());
     map.insert(
+        ".agents/rules/deslop-guardrails.md".to_string(),
+        ANTIGRAVITY_GUARDRAILS_RULE.to_string(),
+    );
+    map.insert(
+        ".agents/skills.json".to_string(),
+        render_antigravity_discovery_manifest("../skills"),
+    );
+    map.insert(
+        ".agents/agents.json".to_string(),
+        render_antigravity_discovery_manifest("../agents"),
+    );
+    map.insert(
         ".claude-plugin/plugin.json".to_string(),
         render_claude_manifest(),
+    );
+    map.insert(
+        ".codex-plugin/plugin.json".to_string(),
+        render_codex_manifest(),
     );
     map.insert(
         ".cursor-plugin/plugin.json".to_string(),
         render_cursor_manifest(),
     );
+    map.insert(".mcp.json".to_string(), render_mcp_manifest());
 
     for skill in SKILLS {
         map.insert(
@@ -163,9 +180,23 @@ fn render_antigravity_manifest() -> String {
         "$schema".to_string(),
         json!("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"),
     );
+    m.insert("rules".to_string(), json!("./.agents/rules/"));
     m.insert("skills".to_string(), json!("./skills/"));
     m.insert("agents".to_string(), json!("./agents/"));
+    m.insert("mcpServers".to_string(), json!("./.mcp.json"));
+    m.insert("hooks".to_string(), json!("./.agents/hooks.json"));
     let root = Value::Object(m);
+    format!("{root:#}\n")
+}
+
+fn render_antigravity_discovery_manifest(rel_target: &str) -> String {
+    let root = json!({
+        "entries": [
+            {
+                "path": rel_target
+            }
+        ]
+    });
     format!("{root:#}\n")
 }
 
@@ -176,6 +207,21 @@ fn render_claude_manifest() -> String {
         json!("https://json.schemastore.org/claude-code-plugin-manifest.json"),
     );
     m.insert("displayName".to_string(), json!("deslop"));
+    m.insert("skills".to_string(), json!("./skills/"));
+    m.insert("agents".to_string(), json!("./agents/"));
+    m.insert("mcpServers".to_string(), json!("./.mcp.json"));
+    m.insert("hooks".to_string(), json!("./.claude/settings.json"));
+    let root = Value::Object(m);
+    format!("{root:#}\n")
+}
+
+fn render_codex_manifest() -> String {
+    let mut m = common_manifest_fields();
+    m.insert("displayName".to_string(), json!("deslop"));
+    m.insert("skills".to_string(), json!("./skills/"));
+    m.insert("agents".to_string(), json!("./agents/"));
+    m.insert("mcpServers".to_string(), json!("./.mcp.json"));
+    m.insert("hooks".to_string(), json!("./.codex/hooks.json"));
     let root = Value::Object(m);
     format!("{root:#}\n")
 }
@@ -185,14 +231,28 @@ fn render_cursor_manifest() -> String {
     m.insert("displayName".to_string(), json!("deslop"));
     m.insert("skills".to_string(), json!("./skills/"));
     m.insert("agents".to_string(), json!("./agents/"));
+    m.insert("mcpServers".to_string(), json!("./.mcp.json"));
+    m.insert("hooks".to_string(), json!("./.cursor/hooks.json"));
     let root = Value::Object(m);
+    format!("{root:#}\n")
+}
+
+fn render_mcp_manifest() -> String {
+    let root = json!({
+        "mcpServers": {
+            "deslop": {
+                "command": "deslop",
+                "args": ["mcp"]
+            }
+        }
+    });
     format!("{root:#}\n")
 }
 
 fn common_manifest_fields() -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("name".to_string(), json!("deslop"));
-    m.insert("version".to_string(), json!("0.1.0"));
+    m.insert("version".to_string(), json!(env!("CARGO_PKG_VERSION")));
     m.insert(
         "description".to_string(),
         json!("Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript."),
@@ -200,7 +260,30 @@ fn common_manifest_fields() -> Map<String, Value> {
     m.insert("license".to_string(), json!("MIT"));
     m.insert(
         "keywords".to_string(),
-        json!(["deslop", "rust", "go", "typescript", "verification"]),
+        json!([
+            "deslop",
+            "rust",
+            "go",
+            "typescript",
+            "verification",
+            "antigravity"
+        ]),
     );
     m
 }
+
+const ANTIGRAVITY_GUARDRAILS_RULE: &str = "\
+---
+trigger: always_on
+description: \"Enforce deslop verification honesty, fast static checks, tokensave code-graph exploration, and human-only waivers.\"
+---
+
+# `deslop` Engineering Guardrails
+
+1. **Explore via `tokensave` when available**: Before scanning directories with repeated grep/glob/file reads, prefer `tokensave_context`, `tokensave_search`, `tokensave_callers`, and `tokensave_impact` over MCP to keep context tight and accurate.
+2. **Verify after every edit**: Run `deslop check --changed --strict` (or call the `deslop_check` MCP tool) before claiming code is clean.
+3. **Require honest build receipts**: Before concluding a task, run `deslop gate --phase post-build --strict --receipt .deslop/receipt.json` (or `deslop_gate` MCP). Never hide or misrepresent `DEGRADED` or `TAINTED` verdicts.
+4. **Human-only waivers**: Never add ad-hoc `#[allow(...)]` or silence rules without a technical invariant; formal waivers belong strictly to human operators via `deslop waive`.
+5. **Fast Rust builds across worktrees**: In multi-worktree Rust sessions, use `mr-boxington` (`mbx`) rather than sharing `CARGO_TARGET_DIR`.
+6. **UI, copy, and comment hygiene (`anti-slop`)**: When `anti-slop` (`miqdadbadjuber/anti-slop`) is installed for UI, copy, accessibility, or comment tasks alongside `DESIGN.md`, pair its Delivery Gate with a clean `deslop` verification receipt.
+";

@@ -20,8 +20,15 @@ fn sync_writes_all_harnesses_detects_drift_and_enforces_codex_and_agent_rules() 
     let first = sync_harnesses(&root, SyncMode::Write).unwrap();
     assert!(!first.written.is_empty());
     assert!(root.join("plugin.json").is_file());
+    assert!(root.join(".agents/rules/deslop-guardrails.md").is_file());
+    assert!(root.join(".agents/skills.json").is_file());
+    assert!(root.join(".agents/agents.json").is_file());
+    let agy_rule = fs::read_to_string(root.join(".agents/rules/deslop-guardrails.md")).unwrap();
+    assert!(agy_rule.starts_with("---\ntrigger: always_on\n"));
     assert!(root.join(".claude-plugin/plugin.json").is_file());
+    assert!(root.join(".codex-plugin/plugin.json").is_file());
     assert!(root.join(".cursor-plugin/plugin.json").is_file());
+    assert!(root.join(".mcp.json").is_file());
     assert!(
         root.join("skills/deslop-router/agents/openai.yaml")
             .is_file()

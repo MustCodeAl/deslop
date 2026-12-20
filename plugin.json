@@ -2,15 +2,19 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "agents": "./agents/",
   "description": "Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
+  "hooks": "./.agents/hooks.json",
   "keywords": [
     "deslop",
     "rust",
     "go",
     "typescript",
-    "verification"
+    "verification",
+    "antigravity"
   ],
   "license": "MIT",
+  "mcpServers": "./.mcp.json",
   "name": "deslop",
+  "rules": "./.agents/rules/",
   "skills": "./skills/",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

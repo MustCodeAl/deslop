@@ -16,6 +16,8 @@ pub(crate) fn help_text(topic: Option<&str>) -> &'static str {
         Some("selftest") => HELP_SELFTEST,
         Some("ai") => HELP_AI,
         Some("mcp") => HELP_MCP,
+        Some("completions") => HELP_COMPLETIONS,
+        Some("spec") => HELP_SPEC,
         _ => HELP_ROOT,
     }
 }
@@ -37,6 +39,8 @@ pub(crate) const fn all_help_pages() -> &'static [(&'static str, &'static str)] 
         ("selftest", HELP_SELFTEST),
         ("ai", HELP_AI),
         ("mcp", HELP_MCP),
+        ("completions", HELP_COMPLETIONS),
+        ("spec", HELP_SPEC),
     ]
 }
 
@@ -62,6 +66,8 @@ LIFECYCLE COMMANDS (in workflow order)
   selftest  [verify]     Plant broken and clean fixtures to prove deslop rules and receipt diffs catch real defects
   ai        [harness]    Generate/check multi-agent plugin files, crate context, or copy-review packet
   mcp       [agent]      Run the stdio MCP server or print/install/check client registrations
+  completions [shell]    Generate shell completion scripts (bash, zsh, fish, powershell, elvish)
+  spec      [cli]        Emit the portable Usage KDL CLI specification (`usage-rs`)
 
 EXAMPLES
   deslop doctor
@@ -84,8 +90,9 @@ FLAGS
   --json        Emit machine-readable JSON instead of human text
 
 WHAT IT CHECKS
-  Probes Rust (rustc, cargo, rustfmt, clippy, cargo-deny, cargo-machete, deslop-please,
-  rust-analyzer, kache/sccache/worktree target conflicts, missing RUSTC_WRAPPER binaries),
+  Probes Rust (rustc, cargo, rustfmt, clippy, cargo-deny, cargo-shear/machete, deslop-please,
+  deslopfy, rust-analyzer, mr-boxington (mbx) build cache, kache/sccache/worktree
+  target conflicts, missing RUSTC_WRAPPER binaries), mise, tokensave semantic code graph, anti-slop,
   Go (go, golangci-lint, go-arch-lint, govulncheck), and TypeScript (bun, node, tsc,
   oxlint, biome, knip).
 
@@ -263,6 +270,7 @@ USAGE
   deslop ai sync [--check] [--out <dir> | --cwd <dir>] [--json]
   deslop ai review-copy [--json]
   deslop ai crate-context [--crate <name>] [--cwd <dir>] [--write] [--json]
+  deslop ai hooks [--provider claude|codex|cursor|antigravity|git|all] [--dry-run] [--cwd <dir>] [--json]
 
 FLAGS
   --check         Verify generated files match canonical ai/ sources without modifying disk
@@ -288,14 +296,37 @@ deslop mcp — run the stdio MCP server or manage client registrations
 
 USAGE
   deslop mcp [serve]
-  deslop mcp print [--client claude|codex|cursor|antigravity|all]
+  deslop mcp print [--client claude|codex|cursor|antigravity|all] [--with-tokensave]
   deslop mcp status [--json]
-  deslop mcp install --provider claude|codex|all [--scope user|project|local] [--dry-run] [--json]
-  deslop mcp uninstall --provider claude|codex|all [--scope user|project|local] [--dry-run] [--json]
+  deslop mcp install --provider claude|codex|cursor|antigravity|all [--scope user|project|local] [--dry-run] [--json]
+  deslop mcp uninstall --provider claude|codex|cursor|antigravity|all [--scope user|project|local] [--dry-run] [--json]
 
 WHAT THE SERVER EXPOSES
-  Tools: deslop_doctor, deslop_check, deslop_gate, deslop_inspect, deslop_deps,
-         deslop_ai_sync, deslop_review_copy, deslop_selftest, and deslop_crate_context.
+  Tools: deslop_doctor, deslop_check, deslop_gate, deslop_inspect, deslop_deps, deslop_dsm,
+         deslop_timings, deslop_rules, deslop_init, deslop_hooks_install, deslop_ai_sync,
+         deslop_review_copy, deslop_selftest, and deslop_crate_context.
          (Waivers are intentionally human-only via CLI `deslop waive`.)
   Prompts: rust_metacognition, rust_review, rust_port, deletion_first_audit, copy_clarity_review.
+";
+
+const HELP_COMPLETIONS: &str = "\
+deslop completions — generate shell completion scripts via `usage-rs`
+
+USAGE
+  deslop completions <bash|zsh|fish|powershell|elvish>
+
+EXAMPLES
+  deslop completions zsh > ~/.zfunc/_deslop
+  deslop completions fish > ~/.config/fish/completions/deslop.fish
+";
+
+const HELP_SPEC: &str = "\
+deslop spec — emit the portable Usage KDL CLI specification (`usage-rs`)
+
+USAGE
+  deslop spec
+
+WHAT IT DOES
+  Prints the compiled Usage KDL specification for `deslop`, compatible with `usage-cli`
+  doc generation, man pages, and shell completions.
 ";

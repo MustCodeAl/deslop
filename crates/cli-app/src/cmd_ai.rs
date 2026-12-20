@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use ai_harness::hooks::{HookMode, HookProvider, install_hooks};
 use ai_harness::review_packet::build_copy_review_packet;
 use ai_harness::sync::{SyncMode, sync_harnesses};
 use pack_rust::crate_context::{build_crate_context, inspect_crate_surface, write_crate_context};
@@ -110,6 +111,29 @@ pub(crate) fn handle_ai_crate_context(
         }
         Err(err) => {
             write_err(&format!("Crate context failed: {err}\n"));
+            1
+        }
+    }
+}
+
+pub(crate) fn handle_ai_hooks(
+    root: &Path,
+    provider: HookProvider,
+    mode: HookMode,
+    output: CliOutput,
+) -> i32 {
+    match install_hooks(root, provider, mode) {
+        Ok(rep) => {
+            if output == CliOutput::Json {
+                let val = rep.to_json_value();
+                write_out(&format!("{val:#}\n"));
+            } else {
+                write_out(&rep.render_human());
+            }
+            0
+        }
+        Err(err) => {
+            write_err(&format!("AI hooks install failed: {err}\n"));
             1
         }
     }

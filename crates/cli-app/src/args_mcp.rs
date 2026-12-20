@@ -1,4 +1,6 @@
-//! Shared CLI output flag, flag-error helpers, and `deslop mcp` subcommand parser.
+//! Shared CLI output flags and `usage-rs` argument definitions for `deslop mcp`.
+
+use usage_rs::{Args, Subcommands};
 
 /// Output encoding for subcommands supporting human text or structured JSON.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +20,13 @@ pub(crate) enum TaintPolicy {
     Reject,
 }
 
+/// Whether `deslop mcp print` also includes a companion `tokensave` MCP server block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum McpTokensaveMode {
+    DeslopOnly,
+    WithTokensave,
+}
+
 /// Target MCP client config format for `deslop mcp print`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum McpClientFilter {
@@ -28,15 +37,17 @@ pub(crate) enum McpClientFilter {
     All,
 }
 
-/// Target CLI provider for `deslop mcp install|uninstall`.
+/// Target CLI/config provider for `deslop mcp install|uninstall`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum McpProvider {
     Claude,
     Codex,
+    Cursor,
+    Antigravity,
     All,
 }
 
-/// Claude Code MCP registration scope.
+/// MCP registration scope (`user`, `project`, or `local`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum McpScope {
     User,
@@ -61,18 +72,13 @@ pub(crate) enum McpDryRun {
     DryRun,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum McpMutateVerb {
-    Install,
-    Uninstall,
-}
-
 /// Parsed `deslop mcp` action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum McpAction {
     Serve,
     Print {
         client: McpClientFilter,
+        tokensave: McpTokensaveMode,
     },
     Status {
         output: CliOutput,
@@ -91,146 +97,157 @@ pub(crate) enum McpAction {
     },
 }
 
-pub(crate) fn parse_mcp_args(args: &[String]) -> Result<McpAction, String> {
-    let Some(first) = args.first().map(String::as_str) else {
-        return Ok(McpAction::Serve);
-    };
-    let rest = &args[1..];
-    match first {
-        "serve" => {
-            if let Some(bad) = rest.first() {
-                return Err(unknown_flag("mcp", bad));
-            }
-            Ok(McpAction::Serve)
+/// `deslop mcp` arguments parsed by `usage-rs`.
+#[derive(Debug, Args)]
+pub(crate) struct McpArgs {
+    /// Optional MCP action (defaults to `serve` when omitted).
+    #[usage(subcommand)]
+    pub(crate) action: Option<McpSubcommand>,
+}
+
+/// Subcommands under `deslop mcp`.
+#[derive(Debug, Subcommands)]
+pub(crate) enum McpSubcommand {
+    /// Run the stdio JSON-RPC 2.0 MCP server.
+    Serve,
+    /// Print ready-to-paste MCP client configuration snippets.
+    Print(McpPrintArgs),
+    /// Check MCP registration and `tokensave` status across clients.
+    Status(McpStatusArgs),
+    /// Register `deslop` MCP server with Claude Code, Codex, Cursor, or Antigravity.
+    Install(McpMutateArgs),
+    /// Remove `deslop` MCP server registration from Claude Code, Codex, Cursor, or Antigravity.
+    Uninstall(McpMutateArgs),
+}
+
+/// Arguments for `deslop mcp print`.
+#[derive(Debug, Args)]
+pub(crate) struct McpPrintArgs {
+    /// Target client: `claude`, `codex`, `cursor`, `antigravity`, or `all`.
+    #[usage(long, default = "all")]
+    pub(crate) client: String,
+    /// Also include the companion `tokensave` MCP server block in printed configs.
+    #[usage(long)]
+    pub(crate) with_tokensave: bool,
+}
+
+/// Arguments for `deslop mcp status`.
+#[derive(Debug, Args)]
+pub(crate) struct McpStatusArgs {
+    /// Emit structured JSON output.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+/// Arguments for `deslop mcp install` and `deslop mcp uninstall`.
+#[derive(Debug, Args)]
+pub(crate) struct McpMutateArgs {
+    /// Target provider: `claude`, `codex`, `cursor`, `antigravity` (`agy`), or `all`.
+    #[usage(long)]
+    pub(crate) provider: Option<String>,
+    /// Registration scope: `user`, `project`, or `local`.
+    #[usage(long, default = "user")]
+    pub(crate) scope: String,
+    /// Preview exact commands or config edits without modifying disk.
+    #[usage(long)]
+    pub(crate) dry_run: bool,
+    /// Emit structured JSON output.
+    #[usage(long)]
+    pub(crate) json: bool,
+}
+
+pub(crate) fn convert_mcp_args(args: McpArgs) -> Result<McpAction, String> {
+    match args.action {
+        None | Some(McpSubcommand::Serve) => Ok(McpAction::Serve),
+        Some(McpSubcommand::Print(p)) => {
+            let client = parse_client(&p.client)?;
+            let tokensave = if p.with_tokensave {
+                McpTokensaveMode::WithTokensave
+            } else {
+                McpTokensaveMode::DeslopOnly
+            };
+            Ok(McpAction::Print { client, tokensave })
         }
-        "print" => parse_mcp_print(rest),
-        "status" => parse_mcp_status(rest),
-        "install" => parse_mcp_mutate(rest, McpMutateVerb::Install),
-        "uninstall" => parse_mcp_mutate(rest, McpMutateVerb::Uninstall),
-        bad => Err(format!(
-            "Unknown `mcp` subcommand or option '{bad}'. Expected `serve`, `print`, `status`, `install`, or `uninstall`. Run `deslop mcp --help`."
+        Some(McpSubcommand::Status(s)) => Ok(McpAction::Status {
+            output: if s.json {
+                CliOutput::Json
+            } else {
+                CliOutput::Human
+            },
+        }),
+        Some(McpSubcommand::Install(m)) => convert_mutate(m, MutateKind::Install),
+        Some(McpSubcommand::Uninstall(m)) => convert_mutate(m, MutateKind::Uninstall),
+    }
+}
+
+fn parse_client(raw: &str) -> Result<McpClientFilter, String> {
+    match raw.to_ascii_lowercase().as_str() {
+        "claude" | "claude-code" => Ok(McpClientFilter::Claude),
+        "codex" => Ok(McpClientFilter::Codex),
+        "cursor" => Ok(McpClientFilter::Cursor),
+        "antigravity" | "agy" | "google-antigravity" => Ok(McpClientFilter::Antigravity),
+        "all" => Ok(McpClientFilter::All),
+        other => Err(format!(
+            "Unknown MCP client '{other}' for `--client`. Expected: claude, codex, cursor, antigravity, or all."
         )),
     }
 }
 
-fn parse_mcp_print(args: &[String]) -> Result<McpAction, String> {
-    let mut client = McpClientFilter::All;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--client" => {
-                let raw = req_val(args, &mut i, "--client", "mcp")?;
-                client = match raw.to_ascii_lowercase().as_str() {
-                    "claude" | "claude-code" => McpClientFilter::Claude,
-                    "codex" => McpClientFilter::Codex,
-                    "cursor" => McpClientFilter::Cursor,
-                    "antigravity" => McpClientFilter::Antigravity,
-                    "all" => McpClientFilter::All,
-                    other => {
-                        return Err(format!(
-                            "Unknown MCP client '{other}' for `--client`. Expected: claude, codex, cursor, antigravity, or all."
-                        ));
-                    }
-                };
-            }
-            bad => return Err(unknown_flag("mcp", bad)),
-        }
-        i += 1;
-    }
-    Ok(McpAction::Print { client })
+#[derive(Clone, Copy)]
+enum MutateKind {
+    Install,
+    Uninstall,
 }
 
-fn parse_mcp_status(args: &[String]) -> Result<McpAction, String> {
-    let mut output = CliOutput::Human;
-    for arg in args {
-        match arg.as_str() {
-            "--json" => output = CliOutput::Json,
-            bad => return Err(unknown_flag("mcp", bad)),
-        }
-    }
-    Ok(McpAction::Status { output })
-}
-
-fn parse_mcp_mutate(args: &[String], verb: McpMutateVerb) -> Result<McpAction, String> {
-    let mut provider: Option<McpProvider> = None;
-    let mut scope = McpScope::User;
-    let mut dry_run = McpDryRun::Execute;
-    let mut output = CliOutput::Human;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--provider" => {
-                let raw = req_val(args, &mut i, "--provider", "mcp")?;
-                provider = Some(match raw.to_ascii_lowercase().as_str() {
-                    "claude" | "claude-code" => McpProvider::Claude,
-                    "codex" => McpProvider::Codex,
-                    "all" | "both" => McpProvider::All,
-                    other => {
-                        return Err(format!(
-                            "Unknown provider '{other}' for `--provider`. Expected: claude, codex, or all."
-                        ));
-                    }
-                });
-            }
-            "--scope" => {
-                let raw = req_val(args, &mut i, "--scope", "mcp")?;
-                scope = match raw.to_ascii_lowercase().as_str() {
-                    "user" => McpScope::User,
-                    "project" => McpScope::Project,
-                    "local" => McpScope::Local,
-                    other => {
-                        return Err(format!(
-                            "Unknown scope '{other}' for `--scope`. Expected: user, project, or local."
-                        ));
-                    }
-                };
-            }
-            "--dry-run" => dry_run = McpDryRun::DryRun,
-            "--json" => output = CliOutput::Json,
-            bad => return Err(unknown_flag("mcp", bad)),
-        }
-        i += 1;
-    }
-
-    let chosen = provider.ok_or_else(|| {
-        "Missing required `--provider <claude|codex|all>`. Pass `--dry-run` to preview the exact registration commands first."
+fn convert_mutate(m: McpMutateArgs, kind: MutateKind) -> Result<McpAction, String> {
+    let raw_provider = m.provider.ok_or_else(|| {
+        "Missing required `--provider <claude|codex|cursor|antigravity|all>`. Pass `--dry-run` to preview the exact registration commands first."
             .to_string()
     })?;
-
-    match verb {
-        McpMutateVerb::Install => Ok(McpAction::Install {
-            provider: chosen,
+    let provider = match raw_provider.to_ascii_lowercase().as_str() {
+        "claude" | "claude-code" => McpProvider::Claude,
+        "codex" => McpProvider::Codex,
+        "cursor" => McpProvider::Cursor,
+        "antigravity" | "agy" | "google-antigravity" => McpProvider::Antigravity,
+        "all" | "both" => McpProvider::All,
+        other => {
+            return Err(format!(
+                "Unknown provider '{other}' for `--provider`. Expected: claude, codex, cursor, antigravity, or all."
+            ));
+        }
+    };
+    let scope = match m.scope.to_ascii_lowercase().as_str() {
+        "user" => McpScope::User,
+        "project" => McpScope::Project,
+        "local" => McpScope::Local,
+        other => {
+            return Err(format!(
+                "Unknown scope '{other}' for `--scope`. Expected: user, project, or local."
+            ));
+        }
+    };
+    let dry_run = if m.dry_run {
+        McpDryRun::DryRun
+    } else {
+        McpDryRun::Execute
+    };
+    let output = if m.json {
+        CliOutput::Json
+    } else {
+        CliOutput::Human
+    };
+    match kind {
+        MutateKind::Uninstall => Ok(McpAction::Uninstall {
+            provider,
             scope,
             dry_run,
             output,
         }),
-        McpMutateVerb::Uninstall => Ok(McpAction::Uninstall {
-            provider: chosen,
+        MutateKind::Install => Ok(McpAction::Install {
+            provider,
             scope,
             dry_run,
             output,
         }),
     }
-}
-
-pub(crate) fn req_val<'a>(
-    args: &'a [String],
-    idx: &mut usize,
-    flag: &str,
-    subcmd: &str,
-) -> Result<&'a str, String> {
-    let next_idx = *idx + 1;
-    let val = args.get(next_idx).ok_or_else(|| {
-        format!(
-            "Option `{flag}` requires a value. Run `deslop {subcmd} --help` to see expected arguments."
-        )
-    })?;
-    *idx = next_idx;
-    Ok(val.as_str())
-}
-
-pub(crate) fn unknown_flag(subcmd: &str, flag: &str) -> String {
-    format!(
-        "Unknown option `{flag}` for `deslop {subcmd}`. Run `deslop {subcmd} --help` to see valid options."
-    )
 }

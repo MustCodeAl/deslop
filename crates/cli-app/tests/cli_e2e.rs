@@ -478,3 +478,65 @@ fn cli_gate_require_untainted_rejects_dirty_tree_and_passes_clean_tree() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_usage_rs_completions_spec_and_antigravity_tokensave_mcp() {
+    let comp = Command::new(bin_path())
+        .args(["completions", "bash"])
+        .output()
+        .unwrap();
+    assert_eq!(comp.status.code(), Some(0));
+    let comp_out = String::from_utf8_lossy(&comp.stdout);
+    assert!(
+        comp_out.contains("deslop"),
+        "expected bash completion for deslop, got: {comp_out}"
+    );
+
+    let spec = Command::new(bin_path()).arg("spec").output().unwrap();
+    assert_eq!(spec.status.code(), Some(0));
+    let spec_out = String::from_utf8_lossy(&spec.stdout);
+    assert!(
+        spec_out.contains("deslop"),
+        "expected KDL spec for deslop, got: {spec_out}"
+    );
+
+    let agy_print = Command::new(bin_path())
+        .args([
+            "mcp",
+            "print",
+            "--client",
+            "antigravity",
+            "--with-tokensave",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(agy_print.status.code(), Some(0));
+    let agy_out = String::from_utf8_lossy(&agy_print.stdout);
+    assert!(
+        agy_out.contains(".gemini/config/mcp_config.json"),
+        "got: {agy_out}"
+    );
+    assert!(
+        agy_out.contains(".agents/mcp_config.json"),
+        "got: {agy_out}"
+    );
+    assert!(agy_out.contains("\"tokensave\""), "got: {agy_out}");
+
+    let agy_install = Command::new(bin_path())
+        .args([
+            "mcp",
+            "install",
+            "--provider",
+            "antigravity",
+            "--scope",
+            "project",
+            "--dry-run",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(agy_install.status.code(), Some(0));
+    let agy_inst_out = String::from_utf8_lossy(&agy_install.stdout);
+    assert!(agy_inst_out.contains("antigravity"), "got: {agy_inst_out}");
+    assert!(agy_inst_out.contains("dry-run"), "got: {agy_inst_out}");
+}

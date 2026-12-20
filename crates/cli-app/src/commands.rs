@@ -14,8 +14,10 @@ use pack_ts::TypeScriptPack;
 use pack_wire::WirePack;
 use serde_json::{Value, json};
 
-use crate::args::{CliOutput, Command, TaintPolicy, parse_args};
-use crate::cmd_ai::{handle_ai_crate_context, handle_ai_review_copy, handle_ai_sync};
+use crate::args::{CliOutput, Command, TaintPolicy, completion_script, parse_args, usage_spec_kdl};
+use crate::cmd_ai::{
+    handle_ai_crate_context, handle_ai_hooks, handle_ai_review_copy, handle_ai_sync,
+};
 use crate::cmd_arch::handle_dsm;
 use crate::cmd_mcp::handle_mcp_action;
 use crate::cmd_receipt::{handle_inspect, handle_selftest, handle_waive};
@@ -43,6 +45,10 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
     match cmd {
         Command::Help(topic) => {
             write_out(help_text(topic.as_deref()));
+            0
+        }
+        Command::Version => {
+            write_out(&format!("deslop {}\n", env!("CARGO_PKG_VERSION")));
             0
         }
         Command::Doctor { root, output } => handle_doctor(&root, &packs, output),
@@ -104,8 +110,22 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
             mode,
             output,
         } => handle_ai_crate_context(&root, crate_name.as_deref(), mode, output),
+        Command::AiHooks {
+            root,
+            provider,
+            mode,
+            output,
+        } => handle_ai_hooks(&root, provider, mode, output),
         Command::Selftest { keep, output } => handle_selftest(keep, &packs, output),
         Command::Mcp(action) => handle_mcp_action(action, &packs),
+        Command::Completions { shell } => {
+            write_out(&completion_script(shell));
+            0
+        }
+        Command::Spec => {
+            write_out(&usage_spec_kdl());
+            0
+        }
     }
 }
 
