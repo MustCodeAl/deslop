@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use core_contract::types::{Finding, Lang, Layer, Severity};
-use core_io::{probe_tool, run_command_bounded};
+use core_io::run_command_bounded;
 use serde_json::Value;
 
 use crate::companion_util::{
@@ -28,9 +28,6 @@ pub(crate) fn collect_deslop_please_findings(
         || root.join("package.json").is_file()
         || root.join("tsconfig.json").is_file();
     if !has_manifest {
-        return Vec::new();
-    }
-    if probe_tool("deslop-please", "--version", root).is_none() {
         return Vec::new();
     }
 

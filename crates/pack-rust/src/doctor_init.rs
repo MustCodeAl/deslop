@@ -43,6 +43,70 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
                 "cargo install cargo-deny --locked",
             )
         });
+        let h_audit = scope.spawn(|| {
+            probe_optional(
+                "cargo-audit",
+                "--version",
+                root,
+                "cargo install cargo-audit --locked",
+            )
+        });
+        let h_geiger = scope.spawn(|| {
+            probe_optional(
+                "cargo-geiger",
+                "--version",
+                root,
+                "cargo install cargo-geiger --locked",
+            )
+        });
+        let h_llvm_cov = scope.spawn(|| {
+            probe_optional(
+                "cargo-llvm-cov",
+                "--version",
+                root,
+                "cargo install cargo-llvm-cov --locked && rustup component add llvm-tools-preview",
+            )
+        });
+        let h_careful = scope.spawn(|| {
+            probe_optional(
+                "cargo-careful",
+                "--version",
+                root,
+                "cargo install cargo-careful --locked && rustup component add rust-src --toolchain nightly",
+            )
+        });
+        let h_mutants = scope.spawn(|| {
+            probe_optional(
+                "cargo-mutants",
+                "--version",
+                root,
+                "cargo install cargo-mutants --locked",
+            )
+        });
+        let h_anneal = scope.spawn(|| {
+            probe_optional(
+                "cargo-anneal",
+                "--version",
+                root,
+                "cargo install --locked cargo-anneal && cargo anneal setup",
+            )
+        });
+        let h_hakari = scope.spawn(|| {
+            probe_optional(
+                "cargo-hakari",
+                "--version",
+                root,
+                "cargo install cargo-hakari --locked",
+            )
+        });
+        let h_vet = scope.spawn(|| {
+            probe_optional(
+                "cargo-vet",
+                "--version",
+                root,
+                "cargo install cargo-vet --locked",
+            )
+        });
         let h_machete = scope.spawn(|| {
             if let Some(ver) = probe_tool("cargo-shear", "--version", root) {
                 DoctorCheck {
@@ -104,6 +168,14 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
             h_fmt,
             h_clippy,
             h_deny,
+            h_audit,
+            h_geiger,
+            h_llvm_cov,
+            h_careful,
+            h_mutants,
+            h_anneal,
+            h_hakari,
+            h_vet,
             h_machete,
             h_nextest,
             h_deslop_please,

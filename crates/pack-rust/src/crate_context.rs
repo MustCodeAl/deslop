@@ -9,22 +9,11 @@ use core_scanner::dsm::workspace_member_dirs;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+pub use crate::crate_context_meta::{WorkspaceCrateInfo, WorkspacePolicySummary};
+use crate::crate_context_meta::{inspect_workspace_policy, render_crate_context_markdown};
 pub use crate::crate_guides::EcosystemGuide;
 use crate::crate_guides::match_ecosystem_guides;
 use crate::local_api::{LocalCrateApi, inspect_local_crate};
-
-/// Metadata for a single workspace or standalone crate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceCrateInfo {
-    /// Cargo package name.
-    pub name: String,
-    /// Relative path to crate directory (e.g. `.` or `crates/pack-rust`).
-    pub rel_dir: String,
-    /// `lib`, `bin`, or `lib+bin`.
-    pub kind: &'static str,
-    /// Declared `[features]` keys.
-    pub features: Vec<String>,
-}
 
 /// Complete offline crate-context report for a Rust project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,10 +22,14 @@ pub struct CrateContextReport {
     pub edition: Option<String>,
     /// Detected minimum supported Rust version (`rust-version`).
     pub rust_version: Option<String>,
+    /// Workspace toolchain, lints, profiles, and enforced crate ordering.
+    pub policy: WorkspacePolicySummary,
     /// Discovered workspace or root packages.
     pub workspace_crates: Vec<WorkspaceCrateInfo>,
     /// Direct dependencies mapped to resolved `Cargo.lock` version (or manifest spec if unlocked).
     pub direct_deps: BTreeMap<String, Option<String>>,
+    /// Enabled Cargo features declared across manifests for each direct dependency.
+    pub dep_features: BTreeMap<String, BTreeSet<String>>,
     /// Matched ecosystem guidance cards.
     pub matched_guides: Vec<EcosystemGuide>,
     /// Rendered Markdown summary suitable for agent context injection.
@@ -54,6 +47,16 @@ impl CrateContextReport {
         if let Some(ref msrv) = self.rust_version {
             m.insert("rust_version".to_string(), json!(msrv));
         }
+        if let Some(ref channel) = self.policy.toolchain_channel {
+            m.insert("toolchain_channel".to_string(), json!(channel));
+        }
+        if let Some(ref resolver) = self.policy.resolver {
+            m.insert("resolver".to_string(), json!(resolver));
+        }
+        m.insert(
+            "workspace_crate_count".to_string(),
+            json!(self.workspace_crates.len()),
+        );
         m.insert(
             "direct_dep_count".to_string(),
             json!(self.direct_deps.len()),
@@ -92,11 +95,14 @@ pub fn build_crate_context(root: &Path) -> Result<CrateContextReport, String> {
             root_manifest.display()
         ));
     }
+    let policy = inspect_workspace_policy(root);
     let manifests = discover_manifests(root, &root_manifest);
     let mut edition: Option<String> = None;
     let mut rust_version: Option<String> = None;
     let mut workspace_crates = Vec::new();
+    let mut pkg_raw_deps: Vec<(String, Vec<String>)> = Vec::new();
     let mut raw_deps: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut dep_features: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
     for manifest_path in &manifests {
         let Ok(raw) = fs::read_to_string(manifest_path) else {
@@ -128,24 +134,43 @@ pub fn build_crate_context(root: &Path) -> Result<CrateContextReport, String> {
                 (false, true) => "bin",
                 (false, false) => "package",
             };
+            let dep_names: Vec<String> = parsed.deps.iter().map(|d| d.name.clone()).collect();
+            pkg_raw_deps.push((pkg_name.clone(), dep_names));
             workspace_crates.push(WorkspaceCrateInfo {
                 name: pkg_name,
                 rel_dir,
                 kind,
                 features: parsed.features,
+                internal_deps: Vec::new(),
             });
         }
-        for (dep, ver) in parsed.deps {
-            raw_deps.entry(dep).or_insert(ver);
+        for dep in parsed.deps {
+            raw_deps.entry(dep.name.clone()).or_insert(dep.version);
+            if !dep.features.is_empty() {
+                dep_features
+                    .entry(dep.name)
+                    .or_default()
+                    .extend(dep.features);
+            }
         }
     }
 
+    let workspace_names: BTreeSet<String> =
+        workspace_crates.iter().map(|c| c.name.clone()).collect();
+    for (crate_info, (_, dep_names)) in workspace_crates.iter_mut().zip(pkg_raw_deps) {
+        let mut edges: BTreeSet<String> = BTreeSet::new();
+        for dep_name in dep_names {
+            if dep_name != crate_info.name && workspace_names.contains(&dep_name) {
+                edges.insert(dep_name);
+            }
+        }
+        crate_info.internal_deps = edges.into_iter().collect();
+    }
+
     let lock_versions = read_lock_versions(&root.join("Cargo.lock"));
-    let workspace_names: BTreeSet<&str> =
-        workspace_crates.iter().map(|c| c.name.as_str()).collect();
     let mut direct_deps = BTreeMap::new();
     for (dep, manifest_ver) in raw_deps {
-        if workspace_names.contains(dep.as_str()) {
+        if workspace_names.contains(&dep) {
             continue;
         }
         let resolved = lock_versions
@@ -154,21 +179,26 @@ pub fn build_crate_context(root: &Path) -> Result<CrateContextReport, String> {
             .or(manifest_ver);
         direct_deps.insert(dep, resolved);
     }
+    dep_features.retain(|k, _| direct_deps.contains_key(k));
 
     let matched_guides = match_ecosystem_guides(&direct_deps);
-    let markdown = render_markdown(
+    let markdown = render_crate_context_markdown(
         edition.as_deref(),
         rust_version.as_deref(),
+        &policy,
         &workspace_crates,
         &direct_deps,
+        &dep_features,
         &matched_guides,
     );
 
     Ok(CrateContextReport {
         edition,
         rust_version,
+        policy,
         workspace_crates,
         direct_deps,
+        dep_features,
         matched_guides,
         markdown,
     })
@@ -190,6 +220,12 @@ pub fn write_crate_context(root: &Path) -> Result<(CrateContextReport, PathBuf),
     Ok((report, out_path))
 }
 
+struct ParsedDep {
+    name: String,
+    version: Option<String>,
+    features: Vec<String>,
+}
+
 struct ParsedManifest {
     edition: Option<String>,
     rust_version: Option<String>,
@@ -197,7 +233,7 @@ struct ParsedManifest {
     has_lib_section: bool,
     has_bin_section: bool,
     features: Vec<String>,
-    deps: Vec<(String, Option<String>)>,
+    deps: Vec<ParsedDep>,
 }
 
 fn discover_manifests(root: &Path, root_manifest: &Path) -> Vec<PathBuf> {
@@ -300,8 +336,11 @@ fn parse_manifest_summary(raw: &str) -> ParsedManifest {
     .flatten()
     {
         for (name, spec) in table {
-            let ver = extract_toml_dep_version(&spec);
-            deps.push((name, ver));
+            deps.push(ParsedDep {
+                name,
+                version: extract_toml_dep_version(&spec),
+                features: extract_toml_dep_features(&spec),
+            });
         }
     }
 
@@ -326,6 +365,19 @@ fn extract_toml_dep_version(spec: &toml::Value) -> Option<String> {
         .map(ToString::to_string)
 }
 
+fn extract_toml_dep_features(spec: &toml::Value) -> Vec<String> {
+    spec.as_table()
+        .and_then(|t| t.get("features"))
+        .and_then(toml::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(toml::Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn read_lock_versions(lock_path: &Path) -> BTreeMap<String, Vec<String>> {
     let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let Ok(raw) = fs::read_to_string(lock_path) else {
@@ -338,63 +390,6 @@ fn read_lock_versions(lock_path: &Path) -> BTreeMap<String, Vec<String>> {
         map.entry(pkg.name).or_default().push(pkg.version);
     }
     map
-}
-
-fn render_markdown(
-    edition: Option<&str>,
-    rust_version: Option<&str>,
-    workspace_crates: &[WorkspaceCrateInfo],
-    direct_deps: &BTreeMap<String, Option<String>>,
-    matched_guides: &[EcosystemGuide],
-) -> String {
-    let mut out = String::from("# Project Crate Context\n\n");
-    out.push_str(&format!(
-        "- **Edition**: {}\n- **MSRV (`rust-version`)**: {}\n",
-        edition.unwrap_or("unspecified"),
-        rust_version.unwrap_or("unspecified")
-    ));
-    if !workspace_crates.is_empty() {
-        out.push_str("\n## Workspace Crates\n");
-        for c in workspace_crates {
-            let feat_note = if c.features.is_empty() {
-                String::new()
-            } else {
-                format!(" | features: {}", c.features.join(", "))
-            };
-            out.push_str(&format!(
-                "- `{}` (`{}`, `{}`){feat_note}\n",
-                c.name, c.kind, c.rel_dir
-            ));
-        }
-    }
-    out.push_str("\n## Direct Dependencies\n");
-    if direct_deps.is_empty() {
-        out.push_str("- None\n");
-    } else {
-        for (name, ver) in direct_deps {
-            let v = ver.as_deref().unwrap_or("workspace/git/path");
-            out.push_str(&format!("- `{name}`: `{v}`\n"));
-        }
-    }
-    out.push_str("\n## Ecosystem Guidance & Exemptions\n");
-    if matched_guides.is_empty() {
-        out.push_str(
-            "- Pure `std` project: enforce strict `rust-best-practices` without external framework exemptions.\n",
-        );
-    } else {
-        for g in matched_guides {
-            out.push_str(&format!(
-                "\n### {} (matched: {})\n{}\n",
-                g.family,
-                g.matched_crates.join(", "),
-                g.rationale
-            ));
-            for rule in &g.rules {
-                out.push_str(&format!("- {rule}\n"));
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -445,6 +440,7 @@ metrics = []
         assert!(rep.matched_guides.iter().any(|g| g.family == "bevy"));
         assert!(rep.matched_guides.iter().any(|g| g.family == "tokio"));
         assert!(rep.markdown.contains("B0001"));
+        assert!(rep.markdown.contains("features: `sync`"));
         assert!(out_path.is_file());
 
         let _ = fs::remove_dir_all(&dir);

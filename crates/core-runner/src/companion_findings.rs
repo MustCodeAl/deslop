@@ -5,11 +5,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use core_contract::types::{Finding, Lang, Layer, Severity};
-use core_io::{probe_tool, run_command_bounded};
+use core_io::run_command_bounded;
 use serde_json::Value;
 
 use crate::companion_antislop::collect_antislop_findings;
+use crate::companion_deep_tools::collect_deep_companion_findings;
 use crate::companion_deslop_please::collect_deslop_please_findings;
+use crate::companion_rust_ecosystem::collect_rust_ecosystem_findings;
 use crate::companion_tokensave::collect_tokensave_findings;
 use crate::companion_util::{
     WorkspaceFiles, extract_items_array, first_str, first_usize, nested_str, nested_usize,
@@ -38,18 +40,47 @@ pub(crate) fn collect_companion_findings(
     exclude_dirs: &[String],
     lang_filter: Option<Lang>,
     disabled_rules: &BTreeSet<&str>,
+    min_cov_lines: Option<u8>,
 ) -> Vec<Finding> {
     if std::env::var_os("DESLOP_SKIP_EXTERNAL_FINDINGS").is_some() {
         return Vec::new();
     }
 
+    let run_rust = lang_filter.is_none() || lang_filter == Some(Lang::Rust);
     let mut findings = Vec::new();
-    if lang_filter.is_none() || lang_filter == Some(Lang::Rust) {
-        findings.extend(collect_deslopfy_findings(root));
-    }
-    findings.extend(collect_deslop_please_findings(root, lang_filter));
-    findings.extend(collect_tokensave_findings(root, workspace_files));
-    findings.extend(collect_antislop_findings(root));
+    std::thread::scope(|scope| {
+        let h_deslopfy = scope.spawn(|| {
+            if run_rust {
+                collect_deslopfy_findings(root)
+            } else {
+                Vec::new()
+            }
+        });
+        let h_rust_eco = scope.spawn(|| {
+            if run_rust {
+                collect_rust_ecosystem_findings(root)
+            } else {
+                Vec::new()
+            }
+        });
+        let h_deep = scope.spawn(|| collect_deep_companion_findings(root, min_cov_lines));
+        let h_please = scope.spawn(|| collect_deslop_please_findings(root, lang_filter));
+        let h_tokensave = scope.spawn(|| collect_tokensave_findings(root, workspace_files));
+        let h_antislop = scope.spawn(|| collect_antislop_findings(root));
+
+        for handle in [
+            h_deslopfy,
+            h_rust_eco,
+            h_deep,
+            h_please,
+            h_tokensave,
+            h_antislop,
+        ] {
+            if let Ok(batch) = handle.join() {
+                findings.extend(batch);
+            }
+        }
+    });
 
     let mut seen: BTreeSet<(String, String, usize)> = BTreeSet::new();
     findings
@@ -91,11 +122,8 @@ pub(crate) fn collect_deslopfy_findings(root: &Path) -> Vec<Finding> {
     if !root.join("Cargo.lock").is_file() && !root.join("deslopfy.toml").is_file() {
         return Vec::new();
     }
-    if probe_tool("cargo-deslopfy", "--version", root).is_none() {
-        return Vec::new();
-    }
     let Ok(out) = run_command_bounded(
-        "cargo",
+        "cargo-deslopfy",
         &["deslopfy", "--format", "json"],
         root,
         DESLOPFY_TIMEOUT_MS,

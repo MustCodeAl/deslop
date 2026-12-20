@@ -1,5 +1,6 @@
 //! Post-build D1 Rust verification steps (`fmt`, `clippy`, `test`, `doc`, `deny`, `machete`, `deslop-please`, `deslopfy`) and target-triggered `rust_kani`.
 
+mod extra_tools;
 mod helpers;
 pub use helpers::{repo_has_kani_proofs, repo_has_semver_target};
 
@@ -91,6 +92,10 @@ pub fn run_rust_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
             if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
                 return steps;
             }
+        }
+
+        if extra_tools::run_extra_rust_steps(ctx, sub, target_root, &mut steps) {
+            return steps;
         }
     }
 
