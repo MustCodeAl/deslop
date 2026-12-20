@@ -34,7 +34,7 @@ export async function cleanForAwait(stream: AsyncIterable<string>) {
 }
 
 #[test]
-fn ast_catches_multiline_comment_empty_catch_and_skips_non_type_any() {
+fn ast_catches_trivial_empty_catch_and_allows_explained_fallback() {
     let src = "\
 const s = \"foo: any\";
 const obj = { any: 1 };
@@ -42,7 +42,12 @@ type Bad = Record<string, any>;
 try {
   work();
 } catch (err) {
-  /* ignored intentionally */
+  /* ignore */
+}
+try {
+  navigator.clipboard.writeText(v);
+} catch {
+  // fall through to execCommand fallback for older browsers
 }
 ";
     let hits = scan_ts_src("src/b.tsx", src);

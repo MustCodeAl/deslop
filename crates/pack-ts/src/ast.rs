@@ -57,6 +57,7 @@ pub(crate) fn scan_ts_ast(
         let lines = LineIndex::new(raw);
         let mut visitor = TsAstVisitor {
             file,
+            raw,
             raw_lines,
             lines,
             emitted: BTreeSet::new(),
@@ -69,6 +70,7 @@ pub(crate) fn scan_ts_ast(
 
 struct TsAstVisitor<'src> {
     file: &'src ScannedFile,
+    raw: &'src str,
     raw_lines: &'src [&'src str],
     lines: LineIndex,
     emitted: BTreeSet<(&'static str, usize)>,
@@ -104,7 +106,7 @@ impl<'a> Visit<'a> for TsAstVisitor<'_> {
     }
 
     fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
-        if it.body.body.is_empty() {
+        if it.body.body.is_empty() && !catch_body_has_explanatory_comment(self.raw, it.body.span) {
             self.emit("TS_EMPTY_CATCH", it.span.start);
         }
         walk::walk_catch_clause(self, it);
@@ -174,6 +176,38 @@ impl<'a> Visit<'a> for TsAstVisitor<'_> {
         self.check_type_launder(it.span.start, &it.expression, &it.type_annotation);
         walk::walk_ts_type_assertion(self, it);
     }
+}
+
+fn catch_body_has_explanatory_comment(raw: &str, span: oxc_span::Span) -> bool {
+    let start = span.start as usize;
+    let end = (span.end as usize).min(raw.len());
+    if start >= end {
+        return false;
+    }
+    let inner = raw[start..end]
+        .trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}');
+    let mut text = String::new();
+    for line in inner.lines() {
+        let t = line.trim();
+        let cleaned = if let Some(rest) = t.strip_prefix("//") {
+            rest.trim()
+        } else if let Some(rest) = t.strip_prefix("/*") {
+            rest.trim_end_matches("*/").trim()
+        } else if let Some(rest) = t.strip_prefix('*') {
+            rest.trim_end_matches("*/").trim()
+        } else {
+            continue;
+        };
+        if !cleaned.is_empty() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(cleaned);
+        }
+    }
+    !text.is_empty() && validate_reason(&text).is_ok()
 }
 
 impl TsAstVisitor<'_> {

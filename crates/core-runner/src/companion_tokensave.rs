@@ -86,12 +86,19 @@ pub(crate) fn parse_tokensave_quality_json(root: &Path, stdout: &str) -> Vec<Fin
     if let Some(items) = extract_items_array(&val, &["findings", "diagnostics", "regressions"]) {
         out.extend(items.iter().filter_map(|i| parse_tokensave_item(root, i)));
     }
-    if val
-        .as_object()
-        .and_then(|o| o.get("complete"))
-        .and_then(Value::as_bool)
-        == Some(false)
+    if let Some(obj) = val.as_object()
+        && obj.get("complete").and_then(Value::as_bool) == Some(false)
     {
+        let base_ref = first_str(obj, &["base", "base_branch", "base_ref", "base_sha"]);
+        let head_ref = first_str(obj, &["head", "target", "target_branch", "head_sha"]);
+        let reason = first_str(obj, &["reason", "message", "error"]);
+        let detail = match (base_ref, head_ref) {
+            (Some(b), Some(h)) => format!(" ({b} -> {h})"),
+            (Some(b), None) => format!(" (base: {b})"),
+            (None, Some(h)) => format!(" (head: {h})"),
+            (None, None) => String::new(),
+        };
+        let suffix = reason.map_or_else(String::new, |r| format!(": {r}"));
         out.push(Finding {
             rule_id: "TOKENSAVE_INCOMPLETE_DIFF".to_string(),
             lang: Lang::Agnostic,
@@ -99,8 +106,9 @@ pub(crate) fn parse_tokensave_quality_json(root: &Path, stdout: &str) -> Vec<Fin
             severity: Severity::Warning,
             file: ".tokensave".to_string(),
             line: 1,
-            what: "tokensave quality-diff reported an incomplete or stale branch comparison."
-                .to_string(),
+            what: format!(
+                "tokensave quality-diff reported an incomplete or stale branch comparison{detail}{suffix}."
+            ),
             why: "Stale or incomplete graph snapshots can miss complexity or coupling regressions."
                 .to_string(),
             fix: "Run `tokensave sync` on the base and target branches before re-checking."

@@ -193,8 +193,8 @@ mod tests {
     );
 
     let bad = r#"
-fn helper(pat: &str) -> Option<Regex> { Regex::new(pat).ok() }
-pub fn handle(pat: &str) -> Option<Regex> { helper(pat) }
+fn helper() -> Option<Regex> { Regex::new("^[a-z]+$").ok() }
+pub fn handle() -> Option<Regex> { helper() }
 "#;
     let bad_hits = scan_fixture(&[("src/lib.rs", bad)]).unwrap();
     assert!(
@@ -204,10 +204,10 @@ pub fn handle(pat: &str) -> Option<Regex> { helper(pat) }
 
     let unrelated_lazy_bad = r#"
 use std::sync::{LazyLock, Mutex};
-fn compile_each(pat: &str) -> Option<Regex> {
+fn compile_each() -> Option<Regex> {
     static OTHER: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
     let _g = OTHER.lock();
-    Regex::new(pat).ok()
+    Regex::new("^[0-9]+$").ok()
 }
 "#;
     let unrelated_hits = scan_fixture(&[("src/lib.rs", unrelated_lazy_bad)]).unwrap();
@@ -217,4 +217,72 @@ fn compile_each(pat: &str) -> Option<Regex> {
             .any(|f| f.rule_id == "RUST_UNCACHED_REGEX"),
         "expected RUST_UNCACHED_REGEX when local LazyLock is unrelated to Regex: {unrelated_hits:?}"
     );
+}
+
+#[test]
+fn field_report_precision_regressions_avoid_false_positives() {
+    let lib_rs = r#"
+use std::sync::LazyLock;
+
+#[cfg(test)]
+mod child_tests;
+
+#[cfg(unix)]
+#[path = "custom_mod.rs"]
+mod custom_mod;
+
+static SEL: LazyLock<String> = LazyLock::new(|| {
+    Some("ok".to_string()).expect("constant selector is valid")
+});
+
+/// # Safety
+/// Caller must ensure pointer is valid, aligned, and initialized for reads.
+pub unsafe fn read_valid(ptr: *const u8) -> u8 {
+    // SAFETY: Caller upholds the documented `# Safety` preconditions.
+    unsafe { *ptr }
+}
+
+pub fn compile_user_regex(pattern: &str) -> Result<regex::Regex, regex::Error> {
+    regex::Regex::new(pattern)
+}
+
+pub fn propagate_and_discard(w: &mut std::fs::File) -> std::io::Result<()> {
+    let _ = std::io::Write::write(w, b"hi")?;
+    Ok(())
+}
+
+pub struct Wrapper(String);
+impl From<&String> for Wrapper {
+    fn from(s: &String) -> Self {
+        Self(s.clone())
+    }
+}
+"#;
+    let child_tests_rs = r#"
+pub fn helper() {
+    let _ = Some(1).unwrap();
+    panic!("test-only helper");
+}
+"#;
+    let hits = scan_fixture(&[
+        ("src/lib.rs", lib_rs),
+        ("src/child_tests.rs", child_tests_rs),
+    ])
+    .unwrap();
+    let bad: Vec<_> = hits
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.rule_id.as_str(),
+                "RUST_PROD_UNWRAP"
+                    | "RUST_PROD_PANIC"
+                    | "RUST_UNDOCUMENTED_UNSAFE"
+                    | "RUST_MISSING_MOD_FILE"
+                    | "RUST_UNCACHED_REGEX"
+                    | "RUST_SILENT_ERROR_DROP"
+                    | "RUST_BORROWED_OWNED_PARAM"
+            )
+        })
+        .collect();
+    assert!(bad.is_empty(), "unexpected false positives: {bad:?}");
 }

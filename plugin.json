@@ -26,5 +26,5 @@
     "Audit crate dependencies and module layering with deslop dsm and deslop deps",
     "Generate .deslop/crate-context.md and run the post-build verification gate"
   ],
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

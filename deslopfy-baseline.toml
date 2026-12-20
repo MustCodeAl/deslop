@@ -26,7 +26,6 @@ flattened-error = 2
 ["crates/core-io/src/exec.rs"]
 drop-call-result = 4
 flattened-error = 1
-swallowed-error = 1
 
 ["crates/core-io/src/fs.rs"]
 drop-call-result = 2

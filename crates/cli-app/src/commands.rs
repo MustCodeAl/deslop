@@ -110,11 +110,25 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
             fail_fast,
             lang,
             skip,
+            only,
+            timeout_secs,
             with,
             receipt,
             output,
         } => handle_gate(
-            &root, phase, strict, taint, fail_fast, lang, skip, with, receipt, &packs, output,
+            &root,
+            phase,
+            strict,
+            taint,
+            fail_fast,
+            lang,
+            skip,
+            only,
+            timeout_secs,
+            with,
+            receipt,
+            &packs,
+            output,
         ),
         Command::Inspect {
             root,
@@ -296,6 +310,8 @@ fn handle_gate(
     fail_fast: core_runner::pack::FailFastMode,
     lang: Option<core_contract::types::Lang>,
     skip: Vec<String>,
+    only: Vec<String>,
+    timeout_secs: Option<u64>,
     with: Vec<String>,
     receipt: Option<String>,
     packs: &[&dyn LanguagePack],
@@ -304,10 +320,18 @@ fn handle_gate(
     let mut opts = GateOptions::default_now(phase);
     opts.lang_filter = lang;
     opts.skip_steps = skip;
+    if !only.is_empty() && opts.skip_steps.is_empty() {
+        opts.skip_steps.push(format!("--only:{}", only.join(",")));
+    }
     opts.with_steps = with;
     opts.fail_fast = fail_fast;
     opts.receipt_path = receipt;
-    match run_gate(root, opts, packs) {
+    core_runner::step_exec::set_gate_timeout_override_secs(timeout_secs);
+    core_runner::step_exec::set_gate_only_steps(only);
+    let outcome = run_gate(root, opts, packs);
+    core_runner::step_exec::set_gate_timeout_override_secs(None);
+    core_runner::step_exec::set_gate_only_steps(Vec::new());
+    match outcome {
         Ok(rep) => {
             if output == CliOutput::Json {
                 match core_receipt::builder::receipt_to_json(&rep.receipt) {

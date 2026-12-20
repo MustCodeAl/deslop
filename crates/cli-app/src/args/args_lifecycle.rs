@@ -321,6 +321,8 @@ pub(crate) fn convert_lifecycle_gate(
         },
         lang,
         skip: a.skip,
+        only: Vec::new(),
+        timeout_secs: None,
         with: a.with,
         receipt,
         output: if a.out.json {

@@ -20,8 +20,11 @@ const DOM_EVENTS: &[&str] = &[
     "mouseenter",
     "mouseleave",
     "focus",
+    "focusin",
+    "focusout",
     "blur",
     "input",
+    "beforeinput",
     "change",
     "submit",
     "resize",
@@ -29,6 +32,43 @@ const DOM_EVENTS: &[&str] = &[
     "load",
     "unload",
     "beforeunload",
+    "pageshow",
+    "pagehide",
+    "hashchange",
+    "popstate",
+    "visibilitychange",
+    "storage",
+    "online",
+    "offline",
+    "contextmenu",
+    "wheel",
+    "pointerdown",
+    "pointerup",
+    "pointermove",
+    "pointerenter",
+    "pointerleave",
+    "pointercancel",
+    "touchstart",
+    "touchend",
+    "touchmove",
+    "touchcancel",
+    "dragstart",
+    "dragover",
+    "dragenter",
+    "dragleave",
+    "dragend",
+    "drop",
+    "copy",
+    "cut",
+    "paste",
+    "animationstart",
+    "animationend",
+    "transitionend",
+    "fullscreenchange",
+    "selectionchange",
+    "readystatechange",
+    "compositionstart",
+    "compositionend",
     "message",
     "open",
     "close",
@@ -55,7 +95,22 @@ const FRONTEND_SUB_PREFIXES: &[&str] = &[
     "onEvent('",
     "subscribe(\"",
     "subscribe('",
+    "listen(\"",
+    "listen('",
 ];
+
+fn is_dom_event_target(trimmed: &str, prefix: &str) -> bool {
+    if !prefix.starts_with("addEventListener(") {
+        return false;
+    }
+    trimmed.contains("window.addEventListener(")
+        || trimmed.contains("document.addEventListener(")
+        || trimmed.contains("globalThis.addEventListener(")
+        || trimmed.contains("self.addEventListener(")
+        || trimmed.contains("target.addEventListener(")
+        || trimmed.contains("element.addEventListener(")
+        || trimmed.contains("el.addEventListener(")
+}
 
 #[derive(Default)]
 struct FileWireScan<'a> {
@@ -319,6 +374,9 @@ fn scan_ts_wire_file<'a>(
         }
         if check_subs {
             for p in FRONTEND_SUB_PREFIXES {
+                if is_dom_event_target(trimmed, p) {
+                    continue;
+                }
                 if let Some(topic) = extract_string_after(trimmed, p) {
                     out.frontend_subs
                         .push((file, idx + 1, topic, trimmed.to_string()));

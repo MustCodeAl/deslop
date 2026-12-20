@@ -206,7 +206,7 @@ pub const RUST_PROBES: &[RuleProbe] = &[
         rule_id: "RUST_UNCACHED_REGEX",
         bad_files: &[(
             "src/main.rs",
-            "fn compile_bad(pat: &str) -> bool { Regex::new(pat).is_ok() }\nfn run(s: &str) -> bool { compile_bad(s) }\n",
+            "fn compile_bad() -> bool { Regex::new(\"^[0-9]+$\").is_ok() }\nfn run() -> bool { compile_bad() }\n",
         )],
         good_files: &[(
             "src/main.rs",

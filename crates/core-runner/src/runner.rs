@@ -242,10 +242,7 @@ pub fn run_check(
         .iter()
         .filter(|f| f.severity == Severity::Warning)
         .count();
-    let penalty = errors
-        .saturating_mul(15)
-        .saturating_add(warnings.saturating_mul(5));
-    let score = 100u32.saturating_sub(u32::try_from(penalty).unwrap_or(100));
+    let score = crate::step_exec::compute_audit_score(errors, warnings, files_to_scan.len());
 
     assumptions.waived_count = waiver_outcome.waived_count;
     assumptions.expired_waivers = waiver_outcome.expired_waivers;
@@ -432,10 +429,12 @@ pub fn run_init(
 ) -> Result<Vec<InitAction>, String> {
     let config = load_repo_config(root)?;
     let enabled = select_packs(root, &config, None, packs);
-    let mut actions = Vec::new();
+    let enabled_langs: Vec<Lang> = enabled.iter().map(|p| p.lang()).collect();
+    let mut raw_actions = Vec::new();
     for pack in enabled {
-        actions.extend(pack.init_actions(root));
+        raw_actions.extend(pack.init_actions(root));
     }
+    let actions = crate::step_exec::merge_init_actions(raw_actions, &enabled_langs);
 
     if mode == ApplyMode::Apply {
         for action in &actions {

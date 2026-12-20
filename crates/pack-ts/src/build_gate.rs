@@ -157,6 +157,18 @@ fn run_lint_step(root: &Path) -> StepResult {
 }
 
 fn run_knip_step(root: &Path) -> StepResult {
+    if !root.join("package.json").is_file() {
+        return StepResult {
+            name: "ts_knip".to_string(),
+            layer: core_contract::types::Layer::BuildD1,
+            status: Status::Pass,
+            duration_ms: 0,
+            summary: "Skipped `knip` (sub-directory tsconfig has no standalone `package.json`)"
+                .to_string(),
+            details: Vec::new(),
+            test_counts: None,
+        };
+    }
     if probe_tool("knip", "--version", root).is_some() {
         return run_bounded_step(
             "ts_knip",

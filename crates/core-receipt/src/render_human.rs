@@ -1,6 +1,6 @@
 //! Human-readable and quiet-mode terminal renderers for `deslop check`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::batch_hints::finding_priority;
 use crate::organize::{GroupBy, classify_finding, group_key};
@@ -244,7 +244,13 @@ fn render_rule_entry(
         out.push('\n');
     }
 
-    for f in group {
+    let sample_cap: usize = 8;
+    let shown = if group.len() > sample_cap {
+        sample_cap
+    } else {
+        group.len()
+    };
+    for f in &group[..shown] {
         let item_fac = classify_finding(f);
         let loc = if loc_mode == LocMode::LineOnly {
             format!(":{}", style.paint(Tone::Bold, &f.line.to_string()))
@@ -283,6 +289,25 @@ fn render_rule_entry(
                 style.paint(Tone::Green, &sanitize_terminal_text(f.fix.trim()))
             ));
         }
+    }
+    if group.len() > shown {
+        let hidden = group.len() - shown;
+        let hidden_files: BTreeSet<&str> = group[shown..].iter().map(|f| f.file.as_str()).collect();
+        let fl = if hidden_files.len() == 1 {
+            "file"
+        } else {
+            "files"
+        };
+        out.push_str(&format!(
+            "{indent}  {}\n",
+            style.paint(
+                Tone::Dim,
+                &format!(
+                    "… +{hidden} more in {} {fl} (pass `-v` / `--verbose` to show all)",
+                    hidden_files.len()
+                )
+            )
+        ));
     }
 }
 

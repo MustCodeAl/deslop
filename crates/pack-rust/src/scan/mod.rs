@@ -5,3 +5,4 @@ pub(crate) mod checks;
 pub(crate) mod idioms;
 pub mod manifest;
 pub mod source;
+pub(crate) mod test_mods;

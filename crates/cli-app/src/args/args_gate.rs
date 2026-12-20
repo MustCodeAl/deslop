@@ -62,6 +62,12 @@ pub(crate) struct GateArgs {
     /// Comma-separated step names to skip (always marks receipt TAINTED).
     #[usage(long, delimiter = ',')]
     pub(crate) skip: Vec<String>,
+    /// Comma-separated step names to run exclusively (always marks receipt TAINTED).
+    #[usage(long, delimiter = ',')]
+    pub(crate) only: Vec<String>,
+    /// Per-step timeout in seconds (overrides default 600s and `DESLOP_GATE_TIMEOUT_SECS`).
+    #[usage(long)]
+    pub(crate) timeout: Option<u64>,
     /// Comma-separated deep Rust tools to include (`audit`, `geiger`, `llvm-cov`, `careful`, `mutants`, `all`).
     #[usage(long, delimiter = ',')]
     pub(crate) with: Vec<String>,
@@ -97,6 +103,12 @@ pub(crate) fn convert_gate(a: GateArgs) -> Result<Command, String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
+    let only = a
+        .only
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
     let with = a
         .with
         .into_iter()
@@ -124,6 +136,8 @@ pub(crate) fn convert_gate(a: GateArgs) -> Result<Command, String> {
         },
         lang,
         skip,
+        only,
+        timeout_secs: a.timeout,
         with,
         receipt: a.receipt,
         output: if a.out.json {

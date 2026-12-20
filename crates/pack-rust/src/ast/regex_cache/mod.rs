@@ -115,7 +115,10 @@ impl<'ast> Visit<'ast> for RegexVisitor<'_> {
             self.safe_scope_depth -= 1;
             return;
         }
-        if self.safe_scope_depth == 0 && is_regex_new_call(&node.func) {
+        if self.safe_scope_depth == 0
+            && is_regex_new_call(&node.func)
+            && has_static_regex_pattern_arg(node)
+        {
             let line_no = node.span().start().line;
             if !self
                 .stripped
@@ -165,6 +168,33 @@ impl<'ast> Visit<'ast> for RegexVisitor<'_> {
             self.macro_depth += 1;
             visit_parsed_macro_body(self, &body);
             self.macro_depth -= 1;
+        }
+    }
+}
+
+fn has_static_regex_pattern_arg(call: &ExprCall) -> bool {
+    let Some(first_arg) = call.args.first() else {
+        return false;
+    };
+    is_static_str_expr(first_arg)
+}
+
+fn is_static_str_expr(mut expr: &Expr) -> bool {
+    loop {
+        match expr {
+            Expr::Group(g) => expr = &g.expr,
+            Expr::Paren(p) => expr = &p.expr,
+            Expr::Reference(r) => expr = &r.expr,
+            Expr::Lit(lit) => return matches!(lit.lit, syn::Lit::Str(_)),
+            Expr::Macro(mac) => {
+                return mac
+                    .mac
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|s| s.ident == "concat");
+            }
+            _ => return false,
         }
     }
 }
@@ -234,7 +264,8 @@ use std::sync::{LazyLock, OnceLock};
 static TOP: LazyLock<Regex> = LazyLock::new(|| Regex::new("a").unwrap());
 struct Engine;
 impl Engine {
-    fn bad(&self, pat: &str) -> regex::Regex { regex::Regex::new(pat).unwrap() }
+    fn bad(&self) -> regex::Regex { regex::Regex::new("^[a-z]+$").unwrap() }
+    fn dynamic_ok(&self, pat: &str) -> regex::Regex { regex::Regex::new(pat).unwrap() }
     fn cached(&self, map: &mut HashMap<String, Regex>, k: String) {
         static IN_CELL: OnceLock<(&str, Regex)> = OnceLock::new();
         let _ = IN_CELL.get_or_init(|| ("x", Regex::new("b").unwrap()));

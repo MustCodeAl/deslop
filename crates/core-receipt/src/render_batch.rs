@@ -6,28 +6,55 @@ use serde_json::Value;
 
 use crate::batch_hints::{BatchEditHint, build_batch_hints, summarize_by_file};
 use crate::concurrency::build_concurrency_plan_json;
+use crate::organize::classify_finding;
 use crate::render_opts::{Verbosity, priority_tone};
 
 /// Renders an actionable, hotspot-ranked Batch-Fix Plan with concrete commands,
-/// parallelism safety, top target files, cross-rule hotspots, and a verify command.
+/// parallelism safety, P0/P1 vs P2/P3 wave separation, top target files, cross-rule
+/// hotspots, and a verify command.
 pub(crate) fn render_batch_plan(
     out: &mut String,
     style: Style,
     findings: &[Finding],
     verbosity: Verbosity,
 ) {
-    let hints = build_batch_hints(findings);
+    let mut actionable: Vec<Finding> = Vec::with_capacity(findings.len());
+    let mut excluded_fp = 0usize;
+    for f in findings {
+        if classify_finding(f).possible_false_positive {
+            excluded_fp += 1;
+        } else {
+            actionable.push(f.clone());
+        }
+    }
+
+    let source: &[Finding] = if actionable.is_empty() {
+        findings
+    } else {
+        &actionable
+    };
+    let hints = build_batch_hints(source);
     let repeatable: Vec<&BatchEditHint> = hints.iter().filter(|h| h.count >= 2).collect();
     if repeatable.is_empty() {
         return;
     }
 
-    let plan = build_concurrency_plan_json(findings);
-    let waves = plan.get("total_waves").and_then(Value::as_u64).unwrap_or(1);
+    let plan = build_concurrency_plan_json(source);
+    let waves = plan
+        .get("waves")
+        .and_then(Value::as_array)
+        .map_or(1, Vec::len)
+        .max(1);
     let max_p = plan
-        .get("max_parallel_agents")
+        .get("max_safe_parallelism")
         .and_then(Value::as_u64)
-        .unwrap_or(1);
+        .unwrap_or(1)
+        .max(1);
+    let fp_note = if excluded_fp > 0 && !actionable.is_empty() {
+        format!(" · {excluded_fp} ~fp excluded")
+    } else {
+        String::new()
+    };
 
     out.push_str(&format!(
         "{} {} {}\n\n",
@@ -35,44 +62,38 @@ pub(crate) fn render_batch_plan(
         style.paint(Tone::Bold, "Batch-Fix Plan"),
         style.paint(
             Tone::Dim,
-            &format!("({waves} wave(s) · up to {max_p} parallel worker(s))")
+            &format!("({waves} wave(s) · up to {max_p} parallel worker(s){fp_note})")
         ),
     ));
 
-    for (idx, h) in repeatable.iter().enumerate() {
-        let mode_badge = if h.parallel_safe {
-            style.paint(Tone::Green, "parallel-safe")
-        } else {
-            style.paint(Tone::YellowBold, "sequential")
-        };
-        let file_count = h.targets.len();
-        let file_label = if file_count == 1 { "file" } else { "files" };
+    let blockers: Vec<&BatchEditHint> = repeatable
+        .iter()
+        .copied()
+        .filter(|h| matches!(h.priority, "P0" | "P1"))
+        .collect();
+    let cleanup: Vec<&BatchEditHint> = repeatable
+        .iter()
+        .copied()
+        .filter(|h| !matches!(h.priority, "P0" | "P1"))
+        .collect();
 
+    let mut step_num = 1usize;
+    if !blockers.is_empty() && !cleanup.is_empty() {
         out.push_str(&format!(
-            "  {}. [{} · {} · {mode_badge}] {} {} ({file_count} {file_label})\n",
-            idx + 1,
-            style.paint(priority_tone(h.priority), h.priority),
-            style.paint(Tone::Blue, h.patch_kind),
-            style.paint(Tone::Bold, &h.rule_id),
-            style.paint(Tone::Dim, &format!("×{}", h.count)),
+            "  {}\n",
+            style.paint(Tone::RedBold, "Wave A · Blockers (P0/P1)")
         ));
-
-        let playbook = actionable_playbook(h);
+        render_hint_items(out, style, &blockers, verbosity, &mut step_num);
         out.push_str(&format!(
-            "     {} {}\n",
-            style.paint(Tone::GreenBold, "plan :"),
-            style.paint(Tone::Green, &playbook),
+            "  {}\n",
+            style.paint(Tone::YellowBold, "Wave B · Cleanup & Style (P2/P3)")
         ));
-
-        let top_targets = format_top_targets(h, verbosity);
-        out.push_str(&format!(
-            "     {} {}\n\n",
-            style.paint(Tone::Dim, "start:"),
-            style.paint(Tone::Cyan, &top_targets),
-        ));
+        render_hint_items(out, style, &cleanup, verbosity, &mut step_num);
+    } else {
+        render_hint_items(out, style, &repeatable, verbosity, &mut step_num);
     }
 
-    let hotspots = summarize_by_file(findings);
+    let hotspots = summarize_by_file(source);
     let top_hotspots: Vec<String> = hotspots
         .iter()
         .filter(|s| s.errors + s.warnings >= 2)
@@ -103,6 +124,48 @@ pub(crate) fn render_batch_plan(
         ));
     }
     out.push('\n');
+}
+
+fn render_hint_items(
+    out: &mut String,
+    style: Style,
+    items: &[&BatchEditHint],
+    verbosity: Verbosity,
+    step_num: &mut usize,
+) {
+    for h in items {
+        let mode_badge = if h.parallel_safe {
+            style.paint(Tone::Green, "parallel-safe")
+        } else {
+            style.paint(Tone::YellowBold, "sequential")
+        };
+        let file_count = h.targets.len();
+        let file_label = if file_count == 1 { "file" } else { "files" };
+
+        out.push_str(&format!(
+            "  {}. [{} · {} · {mode_badge}] {} {} ({file_count} {file_label})\n",
+            *step_num,
+            style.paint(priority_tone(h.priority), h.priority),
+            style.paint(Tone::Blue, h.patch_kind),
+            style.paint(Tone::Bold, &h.rule_id),
+            style.paint(Tone::Dim, &format!("×{}", h.count)),
+        ));
+        *step_num += 1;
+
+        let playbook = actionable_playbook(h);
+        out.push_str(&format!(
+            "     {} {}\n",
+            style.paint(Tone::GreenBold, "plan :"),
+            style.paint(Tone::Green, &playbook),
+        ));
+
+        let top_targets = format_top_targets(h, verbosity);
+        out.push_str(&format!(
+            "     {} {}\n\n",
+            style.paint(Tone::Dim, "start:"),
+            style.paint(Tone::Cyan, &top_targets),
+        ));
+    }
 }
 
 fn format_top_targets(h: &BatchEditHint, verbosity: Verbosity) -> String {
@@ -208,6 +271,14 @@ fn structural_or_safety_playbook(id: &str) -> Option<&'static str> {
         Some(
             "Break import cycle first by moving shared types into a lower-layer leaf module (run sequentially before parallel refactors).",
         )
+    } else if id.contains("ALLOW_OVER_EXPECT") {
+        Some(
+            "Replace `#[allow(lint)]` with `#[expect(lint, reason = \"...\")]` so stale suppressions warn automatically (parallel-safe).",
+        )
+    } else if id.contains("ALLOW_WITHOUT_REASON") || id.contains("BROAD_ALLOW") {
+        Some(
+            "Narrow to specific lints and attach `reason = \"...\"` using `#[expect(...)]` (parallel-safe).",
+        )
     } else if id.contains("COMPLEXITY") || id.contains("FUNCTION_LINES") {
         Some(
             "Extract cohesive helper functions in the top hotspot files (edit bottom-up per file; shard disjoint files in parallel).",
@@ -220,7 +291,7 @@ fn structural_or_safety_playbook(id: &str) -> Option<&'static str> {
         Some(
             "Narrow module surface or split responsibilities so callers depend on smaller leaf modules.",
         )
-    } else if id.contains("UNWRAP") || id.contains("EXPECT") {
+    } else if id.contains("UNWRAP") || id.contains("PROD_EXPECT") {
         Some(
             "Propagate with `?` or handle None/Err explicitly (edit bottom-up per file; safe to parallelize across files).",
         )

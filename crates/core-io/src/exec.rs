@@ -163,8 +163,7 @@ fn snapshot_pipe_bytes(out: &Arc<Mutex<Vec<u8>>>) -> String {
 
 /// Checks whether an external binary is discoverable on `PATH` using `--version` or `which`.
 #[must_use]
-pub fn probe_tool(program: &str, version_arg: &str, cwd: &Path) -> Option<String> {
-    let output = run_command_bounded(program, &[version_arg], cwd, 4_000).ok()?;
+fn extract_probe_line(output: &CommandOutput) -> Option<String> {
     if output.exit_code != Some(0) || output.timed_out {
         return None;
     }
@@ -176,6 +175,28 @@ pub fn probe_tool(program: &str, version_arg: &str, cwd: &Path) -> Option<String
         .trim()
         .to_string();
     Some(sanitize_terminal_text(&first_line))
+}
+
+pub fn probe_tool(program: &str, version_arg: &str, cwd: &Path) -> Option<String> {
+    if let Ok(output) = run_command_bounded(program, &[version_arg], cwd, 4_000)
+        && let Some(line) = extract_probe_line(&output)
+    {
+        return Some(line);
+    }
+    if let Some(subcmd) = program.strip_prefix("cargo-") {
+        for (bin, args) in [
+            (program, [subcmd, version_arg].as_slice()),
+            ("cargo", [subcmd, version_arg].as_slice()),
+            (program, [subcmd, "--help"].as_slice()),
+        ] {
+            if let Ok(output) = run_command_bounded(bin, args, cwd, 4_000)
+                && let Some(line) = extract_probe_line(&output)
+            {
+                return Some(line);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

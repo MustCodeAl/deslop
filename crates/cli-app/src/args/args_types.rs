@@ -83,6 +83,8 @@ pub(crate) enum Command {
         fail_fast: FailFastMode,
         lang: Option<Lang>,
         skip: Vec<String>,
+        only: Vec<String>,
+        timeout_secs: Option<u64>,
         with: Vec<String>,
         receipt: Option<String>,
         output: CliOutput,
