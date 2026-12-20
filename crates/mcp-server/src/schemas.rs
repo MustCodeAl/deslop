@@ -129,6 +129,60 @@ pub(crate) fn tool_definitions() -> Value {
             schema_crate_context(),
             output_object_schema(&[("markdown", "string")]),
         ),
+        (
+            ToolMeta {
+                name: "deslop_dsm",
+                description: "Render the workspace Dependency Structure Matrix (DSM), crate coupling metrics (Ca/Ce/instability), and detect upper-triangular DAG violations.",
+                read_only: true,
+                idempotent: true,
+            },
+            schema_cwd_only(),
+            output_object_schema(&[
+                ("crates", "array"),
+                ("upper_violations", "array"),
+                ("coupling", "array"),
+            ]),
+        ),
+        (
+            ToolMeta {
+                name: "deslop_timings",
+                description: "Parse `cargo build --timings` HTML reports to rank slowest crates and highlight duplicate versions slowing down compilation.",
+                read_only: true,
+                idempotent: true,
+            },
+            schema_timings(),
+            output_object_schema(&[("units", "array"), ("duplicates", "array")]),
+        ),
+        (
+            ToolMeta {
+                name: "deslop_rules",
+                description: "Search or list deslop's deterministic rule catalog (filter by language or keyword) with exact rule IDs, rationales, and fixes.",
+                read_only: true,
+                idempotent: true,
+            },
+            schema_rules(),
+            output_object_schema(&[("total", "integer"), ("rules", "array")]),
+        ),
+        (
+            ToolMeta {
+                name: "deslop_init",
+                description: "Preview (dry-run by default) or apply starter deslop guardrails, mise.mbx.toml, and project configuration.",
+                read_only: false,
+                idempotent: true,
+            },
+            schema_init(),
+            output_object_schema(&[("mode", "string"), ("actions", "array")]),
+        ),
+        (
+            ToolMeta {
+                name: "deslop_hooks_install",
+                description: "Preview (dry-run by default) or install verification hooks for Claude Code, Codex, Cursor, Antigravity, Git, or all clients.",
+                read_only: false,
+                idempotent: true,
+            },
+            schema_hooks_install(),
+            output_object_schema(&[("dry_run", "boolean"), ("actions", "array")]),
+        ),
     ];
 
     let tools: Vec<Value> = specs
@@ -290,6 +344,71 @@ fn schema_crate_context() -> Value {
                 "write",
                 "boolean",
                 "Write rendered project context atomically to .deslop/crate-context.md (ignored when `crate_name` is set; default: false)",
+            ),
+        ],
+        &[],
+    )
+}
+
+fn schema_timings() -> Value {
+    obj_schema(
+        &[
+            ("cwd", "string", "Repository directory path (default: '.')"),
+            (
+                "file",
+                "string",
+                "Optional explicit path to cargo-timing*.html (defaults to newest file in target/cargo-timings/)",
+            ),
+        ],
+        &[],
+    )
+}
+
+fn schema_rules() -> Value {
+    obj_schema(
+        &[
+            (
+                "lang",
+                "string",
+                "Optional language filter: rust, go, typescript, ts, wire, or agnostic",
+            ),
+            (
+                "query",
+                "string",
+                "Optional case-insensitive substring to filter rule IDs, summaries, rationales, or fixes",
+            ),
+        ],
+        &[],
+    )
+}
+
+fn schema_init() -> Value {
+    obj_schema(
+        &[
+            ("cwd", "string", "Repository directory path (default: '.')"),
+            (
+                "apply",
+                "boolean",
+                "Write missing starter config files atomically (default: false, dry-run preview)",
+            ),
+        ],
+        &[],
+    )
+}
+
+fn schema_hooks_install() -> Value {
+    obj_schema(
+        &[
+            ("cwd", "string", "Repository directory path (default: '.')"),
+            (
+                "provider",
+                "string",
+                "Target client: claude, codex, cursor, antigravity, git, or all (default: all)",
+            ),
+            (
+                "apply",
+                "boolean",
+                "Write/merge hook configuration files atomically (default: false, dry-run preview)",
             ),
         ],
         &[],

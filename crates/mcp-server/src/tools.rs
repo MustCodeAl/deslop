@@ -20,16 +20,10 @@ use serde_json::{Map, Value, json};
 
 const DEFAULT_MAX_FINDINGS: usize = 50;
 
-/// Normalized result returned to MCP clients.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToolCallResult {
-    /// Human or JSON payload delivered inside `content[0].text`.
-    pub text: String,
-    /// True when verification failed, arguments were invalid, or command execution failed.
-    pub is_error: bool,
-    /// Optional machine-readable `structuredContent` matching tool `outputSchema`.
-    pub structured: Option<Value>,
-}
+pub use crate::tools_extra::ToolCallResult;
+use crate::tools_extra::{
+    run_dsm_tool, run_hooks_install_tool, run_init_tool, run_rules_tool, run_timings_tool,
+};
 
 /// Executes an MCP tool call by name.
 #[must_use]
@@ -60,6 +54,11 @@ pub fn execute_tool(
         "deslop_review_copy" => run_review_copy_tool(packs, cli_helps),
         "deslop_selftest" => run_selftest_tool(args, packs),
         "deslop_crate_context" => run_crate_context_tool(&root, args),
+        "deslop_dsm" => run_dsm_tool(&root),
+        "deslop_timings" => run_timings_tool(&root, args),
+        "deslop_rules" => run_rules_tool(args, packs),
+        "deslop_init" => run_init_tool(&root, args, packs),
+        "deslop_hooks_install" => run_hooks_install_tool(&root, args),
         other => ToolCallResult {
             text: format!("Unknown MCP tool '{other}'. Call `tools/list` to inspect valid tools."),
             is_error: true,
