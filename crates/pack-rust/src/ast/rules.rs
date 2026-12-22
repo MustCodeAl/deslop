@@ -10,9 +10,7 @@ use syn::{
     PathArguments, ReturnType, Signature, TraitItemFn, Type, TypeParamBound, Visibility,
 };
 
-use crate::ast::macro_descent::{
-    MAX_MACRO_DEPTH, parse_macro_body, visit_item_macro_body, visit_parsed_macro_body,
-};
+use crate::ast::macro_descent::{BoundedMacroVisitor, visit_bounded_macro, visit_item_macro_body};
 use crate::rules_catalog::make_finding;
 use crate::strip::StrippedLine;
 
@@ -115,6 +113,12 @@ impl SignatureVisitor<'_> {
     }
 }
 
+impl BoundedMacroVisitor for SignatureVisitor<'_> {
+    fn macro_depth_mut(&mut self) -> &mut u8 {
+        &mut self.macro_depth
+    }
+}
+
 impl<'ast> Visit<'ast> for SignatureVisitor<'_> {
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
         let prev = self.trait_vis;
@@ -152,14 +156,7 @@ impl<'ast> Visit<'ast> for SignatureVisitor<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast Macro) {
-        if self.macro_depth >= MAX_MACRO_DEPTH {
-            return;
-        }
-        if let Some(body) = parse_macro_body(mac) {
-            self.macro_depth += 1;
-            visit_parsed_macro_body(self, &body);
-            self.macro_depth -= 1;
-        }
+        visit_bounded_macro(self, mac);
     }
 }
 

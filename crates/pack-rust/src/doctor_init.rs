@@ -161,6 +161,7 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
         let h_mbx = scope.spawn(|| check_mbx_integration(root));
         let h_wrapper = scope.spawn(|| check_rustc_wrapper_conflict(root));
         let h_worktree = scope.spawn(|| check_worktree_and_build_cache(root));
+        let h_lints = scope.spawn(|| probe_beautifulrust_lints(root));
 
         for handle in [
             h_rustc,
@@ -184,6 +185,7 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
             h_mbx,
             h_wrapper,
             h_worktree,
+            h_lints,
         ] {
             if let Ok(item) = handle.join() {
                 checks.push(item);
@@ -218,8 +220,8 @@ pub fn plan_rust_init(root: &Path) -> Vec<InitAction> {
     let candidates = [
         (
             "clippy.toml",
-            "Enforces zero raw boolean parameters while permitting unwrap/expect/print inside unit tests.",
-            "max-fn-params-bools = 0\nallow-unwrap-in-tests = true\nallow-expect-in-tests = true\nallow-print-in-tests = true\n",
+            "BeautifulRust clippy.toml: enforces zero raw boolean parameters while permitting unwrap/expect/panic/dbg/print inside unit tests.",
+            "max-fn-params-bools = 0\nallow-unwrap-in-tests = true\nallow-expect-in-tests = true\nallow-panic-in-tests = true\nallow-dbg-in-tests = true\nallow-print-in-tests = true\n",
             InitExecutable::Regular,
         ),
         (
@@ -265,6 +267,34 @@ pub fn plan_rust_init(root: &Path) -> Vec<InitAction> {
             }
         })
         .collect()
+}
+
+fn probe_beautifulrust_lints(root: &Path) -> DoctorCheck {
+    let manifest_path = root.join("Cargo.toml");
+    let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+        return DoctorCheck {
+            name: "beautifulrust-lints".to_string(),
+            level: ProbeLevel::Healthy,
+            observation: "no root Cargo.toml".to_string(),
+            action: String::new(),
+        };
+    };
+    let has_lints = text.contains("[lints.") || text.contains("[workspace.lints.");
+    if has_lints {
+        DoctorCheck {
+            name: "beautifulrust-lints".to_string(),
+            level: ProbeLevel::Healthy,
+            observation: "Cargo.toml defines [lints] / [workspace.lints]".to_string(),
+            action: String::new(),
+        }
+    } else {
+        DoctorCheck {
+            name: "beautifulrust-lints".to_string(),
+            level: ProbeLevel::Degraded,
+            observation: "Cargo.toml has no [lints] or [workspace.lints] table".to_string(),
+            action: "Run `deslop init --apply` and paste `.deslop/rust-lints.toml` (BeautifulRust lints/lints.toml) into Cargo.toml.".to_string(),
+        }
+    }
 }
 
 fn probe_deslopfy(root: &Path) -> DoctorCheck {
@@ -332,7 +362,8 @@ fn probe_optional(cmd: &str, arg: &str, root: &Path, install: &str) -> DoctorChe
 }
 
 const STARTER_RUST_LINTS_TOML: &str = "\
-# Idiomatic Rust lints starter (paste [lints.*] or [workspace.lints.*] into Cargo.toml)
+# BeautifulRust idiomatic lints starter (https://github.com/morganlinton/BeautifulRust)
+# Paste [lints.*] or [workspace.lints.*] into Cargo.toml (requires rust-version >= 1.81)
 [workspace.lints.rust]
 unsafe_code = \"forbid\"
 unsafe_op_in_unsafe_fn = \"deny\"
@@ -344,6 +375,10 @@ unwrap_used = \"deny\"
 expect_used = \"deny\"
 panic = \"deny\"
 panic_in_result_fn = \"deny\"
+dbg_macro = \"deny\"
+todo = \"deny\"
+unimplemented = \"deny\"
+undocumented_unsafe_blocks = \"deny\"
 allow_attributes = \"deny\"
 allow_attributes_without_reason = \"deny\"
 await_holding_lock = \"deny\"
@@ -351,6 +386,13 @@ fn_params_excessive_bools = \"deny\"
 struct_excessive_bools = \"deny\"
 clone_on_ref_ptr = \"deny\"
 rc_buffer = \"deny\"
+map_err_ignore = \"warn\"
+missing_assert_message = \"warn\"
+exhaustive_enums = \"warn\"
+cast_possible_truncation = \"warn\"
+cast_sign_loss = \"warn\"
+cast_possible_wrap = \"warn\"
+cast_precision_loss = \"warn\"
 string_add = \"warn\"
 missing_errors_doc = \"warn\"
 missing_panics_doc = \"warn\"

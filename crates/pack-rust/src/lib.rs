@@ -1,4 +1,4 @@
-//! Flagship Rust verification pack: 36 fast D0 static rules, lockfile/timing analysis, D1 build gate, doctor, and init.
+//! Flagship Rust verification pack: 47 fast D0 static rules (including BeautifulRust checks), lockfile/timing analysis, D1 build gate, doctor, and init.
 
 mod ast;
 pub mod build_gate;

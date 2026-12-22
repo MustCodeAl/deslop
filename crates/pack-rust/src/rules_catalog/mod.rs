@@ -1,13 +1,38 @@
-//! Canonical catalog of all 39 Rust static D0 rules with self-explanatory descriptions.
+//! Canonical catalog of all 47 Rust static D0 rules with self-explanatory descriptions.
 
+mod beautiful_rust;
 mod probes;
 pub use probes::RUST_PROBES;
 
 use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 use core_scanner::walker::ScannedFile;
 
-/// All 39 Rust D0 rules (34 source rules + 5 `Cargo.toml` manifest rules).
-pub const RUST_RULES: &[RuleSpec] = &[
+use beautiful_rust::BEAUTIFUL_RUST_RULES;
+
+pub(super) const fn concat_arrays<T: Copy, const A: usize, const B: usize, const N: usize>(
+    a: &[T; A],
+    b: &[T; B],
+) -> [T; N] {
+    let mut out = [a[0]; N];
+    let mut i = 0;
+    while i < A {
+        out[i] = a[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < B {
+        out[A + j] = b[j];
+        j += 1;
+    }
+    out
+}
+
+const ALL_RUST_RULES: [RuleSpec; 47] = concat_arrays(&BASE_RUST_RULES, &BEAUTIFUL_RUST_RULES);
+
+/// All 47 Rust D0 rules (42 source rules including BeautifulRust checks + 5 `Cargo.toml` manifest rules).
+pub const RUST_RULES: &[RuleSpec] = &ALL_RUST_RULES;
+
+const BASE_RUST_RULES: [RuleSpec; 39] = [
     RuleSpec {
         id: "RUST_PROD_UNWRAP",
         lang: Lang::Rust,
@@ -404,7 +429,7 @@ mod tests {
 
     #[test]
     fn all_rust_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(RUST_RULES.len(), 39);
+        assert_eq!(RUST_RULES.len(), 47);
         let mut seen = BTreeSet::new();
         for rule in RUST_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

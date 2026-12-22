@@ -1,4 +1,4 @@
-//! "Able to fail" verification proof for all 36 Rust static D0 rules.
+//! "Able to fail" verification proof for all 47 Rust static D0 rules.
 //! Every rule MUST fail on its broken fixture AND stay silent on its clean counterpart.
 
 use std::collections::BTreeSet;
@@ -42,7 +42,7 @@ fn scan_fixture(files: &[(&str, &str)]) -> Result<Vec<Finding>, String> {
 }
 
 #[test]
-fn all_36_rust_rules_prove_able_to_fail_and_pass_clean() {
+fn all_47_rust_rules_prove_able_to_fail_and_pass_clean() {
     let probes = RustPack.rule_probes();
     let tested_ids: BTreeSet<&str> = probes.iter().map(|p| p.rule_id).collect();
     let catalog_ids: BTreeSet<&str> = RUST_RULES.iter().map(|r| r.id).collect();
@@ -285,4 +285,103 @@ pub fn helper() {
         })
         .collect();
     assert!(bad.is_empty(), "unexpected false positives: {bad:?}");
+}
+
+#[test]
+fn v05_precision_fixes_eliminate_broad_allow_bin_test_and_expect_false_positives() {
+    let bin_root = r#"
+#[cfg(test)]
+mod man;
+
+#[allow(unused_braces, unused_imports, reason = "macro expansion produces nested braces")]
+fn macro_wrapper() -> i32 {
+    { 1 }
+}
+
+struct Page;
+impl Page {
+    fn expect(&self) -> Self { Self }
+    fn timeout(self) {}
+}
+
+struct Parser;
+impl Parser {
+    fn expect(&self, _ch: char) -> Result<(), ()> { Ok(()) }
+}
+
+pub fn builders_and_parsers(page: &Page, parser: &Parser) -> Result<(), ()> {
+    page.expect().timeout();
+    parser.expect(']')?;
+    Ok(())
+}
+
+#[expect(clippy::expect_used, reason = "constant pattern is validated by unit tests")]
+pub fn justified_fn() -> i32 {
+    Some(42).expect("constant is always Some")
+}
+
+pub fn justified_stmt() -> i32 {
+    #[expect(clippy::expect_used, reason = "constant literal always serializes to JSON")]
+    let v = Some(7).expect("always Some");
+    v
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "centralized process-wide registry lock recovery helper"
+)]
+pub fn justified_poison_recovery(m: &std::sync::Mutex<i32>) -> i32 {
+    *m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn main() {}
+"#;
+    let man_test_mod = r#"
+pub fn verify_man_page() {
+    let _ = Some(1).expect("test-only man generator");
+    panic!("man page mismatch in test");
+}
+"#;
+    let hits = scan_fixture(&[
+        ("crates/cli/src/mcp_server.rs", bin_root),
+        ("crates/cli/src/man.rs", man_test_mod),
+    ])
+    .unwrap();
+    let fp: Vec<_> = hits
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.rule_id.as_str(),
+                "RUST_BROAD_ALLOW"
+                    | "RUST_PROD_UNWRAP"
+                    | "RUST_PROD_PANIC"
+                    | "RUST_POISON_INTO_INNER"
+            )
+        })
+        .collect();
+    assert!(fp.is_empty(), "unexpected v0.5 false positives: {fp:?}");
+
+    // Negative checks: bare broad `unused`, leaked statement-level expect, and Drop expect still fail.
+    let bad_src = r#"
+#[allow(unused, reason = "broad lint group must still be rejected")]
+fn broad() {}
+
+fn leaked_stmt_expect(x: Option<i32>) -> i32 {
+    #[expect(clippy::expect_used, reason = "only justifies the first constant")]
+    let _a = Some(1).expect("const");
+    x.expect("must still be flagged")
+}
+
+struct Guard;
+impl Drop for Guard {
+    #[expect(clippy::expect_used, reason = "drop panics are never exempted")]
+    fn drop(&mut self) {
+        let _ = Some(1).expect("boom in drop");
+    }
+}
+"#;
+    let bad_hits = scan_fixture(&[("src/main.rs", bad_src)]).unwrap();
+    assert!(bad_hits.iter().any(|f| f.rule_id == "RUST_BROAD_ALLOW"));
+    assert!(bad_hits.iter().any(|f| f.rule_id == "RUST_PROD_UNWRAP"));
+    assert!(bad_hits.iter().any(|f| f.rule_id == "RUST_DROP_PANIC"));
 }

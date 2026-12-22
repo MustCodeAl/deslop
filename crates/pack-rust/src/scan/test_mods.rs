@@ -2,9 +2,12 @@
 
 use std::collections::BTreeSet;
 
+use core_ratchet::reason::validate_reason;
+use core_scanner::rules::extract_reason_attr;
 use core_scanner::walker::{ScannedFile, read_file_text};
 
-use crate::strip::StrippedLine;
+use super::checks::{collect_until_balanced, extract_attr_lint_tokens, has_panicking_expect_call};
+use crate::strip::{StrippedLine, has_method_call, has_word};
 
 /// Collects relative file paths and directory prefixes referenced exclusively via
 /// out-of-line `#[cfg(test)] mod <name>;` declarations across `rust_files`.
@@ -25,7 +28,11 @@ pub(crate) fn collect_cfg_test_module_paths(rust_files: &[&ScannedFile]) -> BTre
             .and_then(|s| s.to_str())
             .unwrap_or("");
         let rel_parent = file.rel_path.rsplit_once('/').map_or("", |(d, _)| d);
-        let rel_base = if matches!(file_stem, "lib" | "main" | "mod") {
+        let is_crate_root = matches!(file_stem, "lib" | "main" | "mod")
+            || file.rel_path.contains("/src/bin/")
+            || file.rel_path.starts_with("src/bin/")
+            || lines.iter().any(|l| l.contains("fn main("));
+        let rel_base = if is_crate_root {
             rel_parent.to_string()
         } else if rel_parent.is_empty() {
             file_stem.to_string()
@@ -100,6 +107,96 @@ pub(crate) fn is_lazy_static_init_line(stripped: &[StrippedLine], idx: usize) ->
         if t.ends_with(';') && !t.contains("let ") {
             break;
         }
+    }
+    false
+}
+
+/// Target clippy lint checked by `has_justified_expect_attr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExpectAttrTarget {
+    Unwrap,
+    Expect,
+    BothUnwrapExpect,
+    DisallowedMethods,
+}
+
+/// Classifies panicking `.unwrap()` / `.expect(...)` calls on a stripped line.
+#[must_use]
+pub(crate) fn classify_panic_call(code: &str) -> Option<ExpectAttrTarget> {
+    match (
+        has_method_call(code, "unwrap"),
+        has_panicking_expect_call(code),
+    ) {
+        (true, true) => Some(ExpectAttrTarget::BothUnwrapExpect),
+        (true, false) => Some(ExpectAttrTarget::Unwrap),
+        (false, true) => Some(ExpectAttrTarget::Expect),
+        (false, false) => None,
+    }
+}
+
+/// Returns `true` when line `idx` is explicitly justified by a scoped `#[expect(..., reason = "...")]`
+/// with a non-trivial reason (passing `validate_reason`), either directly on the statement/block
+/// or on its enclosing function signature.
+#[must_use]
+pub(crate) fn has_justified_expect_attr(
+    raw_lines: &[&str],
+    stripped: &[StrippedLine],
+    idx: usize,
+    target: ExpectAttrTarget,
+) -> bool {
+    let mut crossed_stmt_end = false;
+    let start = idx.saturating_sub(16);
+    for cur in (start..idx).rev() {
+        let trimmed = stripped[cur].code.trim();
+        if trimmed.starts_with('}') {
+            break;
+        }
+        if trimmed.starts_with("#[expect(") {
+            let (stripped_span, end_idx) = collect_until_balanced(stripped, cur, 16);
+            if end_idx >= idx {
+                continue;
+            }
+            let applies =
+                !crossed_stmt_end || is_item_attr_for_enclosing_fn(stripped, end_idx, idx);
+            if !applies {
+                continue;
+            }
+            let tokens = extract_attr_lint_tokens(&stripped_span);
+            let lint_matches = match target {
+                ExpectAttrTarget::Unwrap => tokens.iter().any(|t| t == "clippy::unwrap_used"),
+                ExpectAttrTarget::Expect => tokens.iter().any(|t| t == "clippy::expect_used"),
+                ExpectAttrTarget::BothUnwrapExpect => {
+                    tokens.iter().any(|t| t == "clippy::unwrap_used")
+                        && tokens.iter().any(|t| t == "clippy::expect_used")
+                }
+                ExpectAttrTarget::DisallowedMethods => {
+                    tokens.iter().any(|t| t == "clippy::disallowed_methods")
+                }
+            };
+            if lint_matches {
+                let raw_span = raw_lines[cur..=end_idx].join(" ");
+                if let Some(reason) = extract_reason_attr(&raw_span)
+                    && validate_reason(&reason).is_ok()
+                {
+                    return true;
+                }
+            }
+            continue;
+        }
+        if trimmed.ends_with(';') {
+            crossed_stmt_end = true;
+        }
+    }
+    false
+}
+
+fn is_item_attr_for_enclosing_fn(stripped: &[StrippedLine], attr_end: usize, idx: usize) -> bool {
+    for line in &stripped[attr_end + 1..idx] {
+        let t = line.code.trim();
+        if t.is_empty() || t.starts_with("#[") {
+            continue;
+        }
+        return has_word(t, "fn");
     }
     false
 }

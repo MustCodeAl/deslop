@@ -20,6 +20,24 @@ pub(crate) fn is_macro_definition(mac: &Macro) -> bool {
     mac.path.is_ident("macro_rules")
 }
 
+/// AST visitors that track bounded recursive descent depth into container macros.
+pub(crate) trait BoundedMacroVisitor: for<'ast> Visit<'ast> {
+    /// Returns a mutable reference to the current macro descent depth counter.
+    fn macro_depth_mut(&mut self) -> &mut u8;
+}
+
+/// Parses and visits `mac` while enforcing `MAX_MACRO_DEPTH`.
+pub(crate) fn visit_bounded_macro<V: BoundedMacroVisitor>(visitor: &mut V, mac: &Macro) {
+    if *visitor.macro_depth_mut() >= MAX_MACRO_DEPTH {
+        return;
+    }
+    if let Some(body) = parse_macro_body(mac) {
+        *visitor.macro_depth_mut() += 1;
+        visit_parsed_macro_body(visitor, &body);
+        *visitor.macro_depth_mut() -= 1;
+    }
+}
+
 /// Dispatches a parsed macro body through any AST visitor implementing `for<'ast> Visit<'ast>`.
 pub(crate) fn visit_parsed_macro_body<V>(visitor: &mut V, body: &ParsedMacroBody)
 where

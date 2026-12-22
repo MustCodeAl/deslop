@@ -90,11 +90,8 @@ fixed-temp-path = 1
 drop-call-result = 2
 flattened-error = 3
 
-["crates/pack-rust/src/ast/rules.rs"]
-duplicate-fn-body = 1
-
 ["crates/pack-rust/src/ast/utf8_slice.rs"]
-duplicate-fn-body = 2
+duplicate-fn-body = 1
 
 ["crates/pack-rust/src/crate_context.rs"]
 flattened-error = 1

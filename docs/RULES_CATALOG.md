@@ -1,6 +1,6 @@
 # D0 Static Rules Catalog & Waiver Governance
 
-`deslop check` runs **83 deterministic `D0` static rules** in under 500ms without invoking a compiler or an LLM. Every rule outputs **What failed**, **Why it matters**, and **Exact Fix instructions**.
+`deslop check` runs **91 deterministic `D0` static rules** in under 500ms without invoking a compiler or an LLM. Every rule outputs **What failed**, **Why it matters**, and **Exact Fix instructions**.
 
 ## 1. How AST + Lexical Hybrid Scanning Works
 
@@ -20,11 +20,11 @@ Enforced across all languages, manifests, and workflows:
 - Expired or invalid waivers (`CORE_EXPIRED_WAIVER`).
 - GitHub Actions template injection, overly broad workflow permissions, and macOS tarball hazards.
 
-### `RUST_*` (39 Flagship Rust Rules)
-- **Panic & crash safety**: `RUST_PROD_UNWRAP`, `panic!`/`todo!`/`unimplemented!` in production, panics inside `impl Drop`, poisoned lock `.into_inner()`, UTF-8 byte-slice indexing.
-- **Async & concurrency**: Holding mutex/RwLock guards across `.await`, blocking filesystem/sleep I/O in `async fn`, unread child-process pipes.
-- **Security & resource bounds**: `reqwest` clients without timeouts, unbounded `to_bytes` reads, unbounded decompression, SQLite deferred write transactions, undocumented `unsafe` blocks, `mem::forget`.
-- **Lint & API hygiene**: `#![deny(warnings)]`, `#[allow(...)]` instead of `#[expect(...)]`, `&String`/`&Vec`/`&Box` parameters, wildcard glob imports, bare `#[ignore]` without tracking reason, excessive clone density.
+### `RUST_*` (47 Flagship Rust Rules)
+- **Panic & crash safety**: `RUST_PROD_UNWRAP`, `panic!`/`todo!`/`unimplemented!` in production, panics inside `impl Drop`, poisoned lock `.into_inner()`, UTF-8 byte-slice indexing, `RUST_CHECK_THEN_UNWRAP`.
+- **Async & concurrency**: Holding mutex/RwLock guards across `.await`, blocking filesystem/sleep I/O in `async fn`, unread child-process pipes, `RUST_STATIC_MUT`, `RUST_RC_IN_PUBLIC_API`.
+- **Security & resource bounds**: `reqwest` clients without timeouts, unbounded `to_bytes` reads, unbounded decompression, SQLite deferred write transactions, undocumented `unsafe` blocks, `RUST_UNSAFE_FN_NO_SAFETY_DOC`, `mem::forget`.
+- **Lint, BeautifulRust & API hygiene**: `#![deny(warnings)]`, `#[allow(...)]` instead of `#[expect(...)]`, `&String`/`&Vec`/`&Box` parameters, `RUST_PUBLIC_GET_PREFIX`, `RUST_PUBLIC_WEAK_ERROR`, `RUST_BOX_DYN_ANY`, `RUST_LOSSY_MAP_ERR`, wildcard glob imports, bare `#[ignore]` without tracking reason, excessive clone density.
 
 ### `GO_*` (18 Go Rules)
 - Error handling & panics: `GO_IGNORED_ERROR`, `GO_PROD_PANIC`, `GO_OS_EXIT_IN_LIB`, `GO_ERRORF_NO_WRAP`, `GO_SILENT_RECOVER`.

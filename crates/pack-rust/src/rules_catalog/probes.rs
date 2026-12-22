@@ -2,8 +2,15 @@
 
 use core_contract::types::RuleProbe;
 
-/// Able-to-fail probes covering all 36 Rust D0 rules.
-pub const RUST_PROBES: &[RuleProbe] = &[
+use super::beautiful_rust::BEAUTIFUL_RUST_PROBES;
+use super::concat_arrays;
+
+const ALL_RUST_PROBES: [RuleProbe; 47] = concat_arrays(&BASE_RUST_PROBES, &BEAUTIFUL_RUST_PROBES);
+
+/// Able-to-fail probes covering all 47 Rust D0 rules.
+pub const RUST_PROBES: &[RuleProbe] = &ALL_RUST_PROBES;
+
+const BASE_RUST_PROBES: [RuleProbe; 39] = [
     RuleProbe {
         rule_id: "RUST_PROD_UNWRAP",
         bad_files: &[("src/main.rs", "fn f(x: Option<i32>) -> i32 { x.unwrap() }")],

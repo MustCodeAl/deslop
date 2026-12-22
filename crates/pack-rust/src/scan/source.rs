@@ -21,10 +21,12 @@ use super::idioms::{
     is_non_prelude_glob_import,
 };
 use super::test_mods::{
-    collect_cfg_test_module_paths, is_cfg_test_or_support_file, is_lazy_static_init_line,
+    ExpectAttrTarget, classify_panic_call, collect_cfg_test_module_paths,
+    has_justified_expect_attr, is_cfg_test_or_support_file, is_lazy_static_init_line,
     missing_mod_target,
 };
 use crate::ast::async_rules::collect_async_findings;
+use crate::ast::beautiful_rust::{TargetKind, collect_beautiful_rust_findings};
 use crate::ast::regex_cache::collect_uncached_regex_findings;
 use crate::ast::regions::strip_rust_with_parsed_ast;
 use crate::ast::rules::collect_ast_signature_findings;
@@ -159,6 +161,21 @@ fn scan_single_rust_file(
     };
 
     if let Some(ast_file) = &parsed {
+        if !is_cfg_test_file {
+            let target_kind = if crate_kind == CrateKind::Library {
+                TargetKind::Library
+            } else {
+                TargetKind::Other
+            };
+            collect_beautiful_rust_findings(
+                file,
+                &raw_lines,
+                &stripped,
+                ast_file,
+                target_kind,
+                &mut findings,
+            );
+        }
         if raw.contains("async") || raw.contains("std::sync::") {
             let async_hint = if raw.contains("std::sync::") || raw.contains("use std::") {
                 meta.full_code()
@@ -198,7 +215,7 @@ fn scan_single_rust_file(
         if line.in_test || !file.scope.is_production_code() || is_cfg_test_file {
             continue;
         }
-        scan_idiom_and_panic_line(&meta, &stripped, idx, raw_line, &mut findings);
+        scan_idiom_and_panic_line(&meta, &raw_lines, &stripped, idx, raw_line, &mut findings);
         scan_resource_and_module_line(&meta, &stripped, idx, raw_line, &mut accum, &mut findings);
         if is_prod {
             accum.prod_lines += 1;
@@ -217,6 +234,7 @@ fn scan_single_rust_file(
 
 fn scan_idiom_and_panic_line(
     meta: &FileScanMeta<'_>,
+    raw_lines: &[&str],
     stripped: &[StrippedLine],
     idx: usize,
     raw_line: &str,
@@ -239,7 +257,14 @@ fn scan_idiom_and_panic_line(
     if is_prod && is_non_prelude_glob_import(code) {
         findings.push(make_finding("RUST_GLOB_IMPORT", file, line_no, raw_line));
     }
-    if has_poison_into_inner(stripped, idx) {
+    if has_poison_into_inner(stripped, idx)
+        && !has_justified_expect_attr(
+            raw_lines,
+            stripped,
+            idx,
+            ExpectAttrTarget::DisallowedMethods,
+        )
+    {
         findings.push(make_finding(
             "RUST_POISON_INTO_INNER",
             file,
@@ -250,10 +275,12 @@ fn scan_idiom_and_panic_line(
     if is_prod && has_mem_forget(code) {
         findings.push(make_finding("RUST_MEM_FORGET", file, line_no, raw_line));
     }
-    if is_prod && (has_method_call(code, "unwrap") || has_method_call(code, "expect")) {
+    if is_prod && let Some(kind) = classify_panic_call(code) {
         if line.in_drop_impl {
             findings.push(make_finding("RUST_DROP_PANIC", file, line_no, raw_line));
-        } else if !is_lazy_static_init_line(stripped, idx) {
+        } else if !is_lazy_static_init_line(stripped, idx)
+            && !has_justified_expect_attr(raw_lines, stripped, idx, kind)
+        {
             findings.push(make_finding("RUST_PROD_UNWRAP", file, line_no, raw_line));
         }
     }
