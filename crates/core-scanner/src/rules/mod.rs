@@ -321,7 +321,7 @@ fn scan_file_lines(
 ) -> usize {
     let mut in_test_mod = false;
     let mut test_brace_depth = 0isize;
-    let mut line_count = 0usize;
+    let mut prod_line_count = 0usize;
     let waiver_policy = if disabled.contains("CORE_TRIVIAL_WAIVER") {
         TrivialWaiverPolicy::Ignore
     } else {
@@ -334,8 +334,7 @@ fn scan_file_lines(
         !disabled.contains("CORE_CRYPTIC_ERROR_COPY") && file.scope == FileScope::Production;
 
     for (idx, raw_line) in content.lines().enumerate() {
-        line_count = idx + 1;
-        let line_no = line_count;
+        let line_no = idx + 1;
         let trimmed = raw_line.trim();
 
         if trimmed.contains("deslop:allow ")
@@ -355,12 +354,15 @@ fn scan_file_lines(
             }
             if in_test_mod {
                 test_brace_depth += count_byte(trimmed, b'{') - count_byte(trimmed, b'}');
-                if test_brace_depth <= 0 && trimmed.contains('}') {
+                if (test_brace_depth <= 0 && trimmed.contains('}'))
+                    || (test_brace_depth == 0 && trimmed.ends_with(';'))
+                {
                     in_test_mod = false;
                 }
                 continue;
             }
         }
+        prod_line_count += 1;
 
         if trimmed.starts_with("//") || trimmed.starts_with('#') {
             continue;
@@ -427,7 +429,7 @@ fn scan_file_lines(
         }
     }
 
-    line_count
+    prod_line_count
 }
 
 #[expect(

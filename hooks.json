@@ -1,0 +1,31 @@
+{
+  "deslop-guard": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "./scripts/antigravity-hook.sh post-edit",
+            "timeout": 15,
+            "type": "command"
+          }
+        ],
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content"
+      }
+    ],
+    "SessionStart": [
+      {
+        "command": "./scripts/antigravity-hook.sh session-start",
+        "timeout": 5,
+        "type": "command"
+      }
+    ],
+    "Stop": [
+      {
+        "command": "./scripts/antigravity-hook.sh stop",
+        "timeout": 30,
+        "type": "command"
+      }
+    ],
+    "enabled": true
+  }
+}

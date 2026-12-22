@@ -6,13 +6,11 @@ use core_scanner::walker::ScannedFile;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    File, FnArg, GenericArgument, ImplItemFn, ItemFn, ItemMacro, ItemTrait, Macro, PathArguments,
-    ReturnType, Signature, TraitItemFn, Type, TypeParamBound, Visibility,
+    File, FnArg, GenericArgument, ImplItemFn, ItemFn, ItemImpl, ItemMacro, ItemTrait, Macro,
+    PathArguments, ReturnType, Signature, TraitItemFn, Type, TypeParamBound, Visibility,
 };
 
-use crate::ast::macro_descent::{
-    MAX_MACRO_DEPTH, parse_macro_body, visit_item_macro_body, visit_parsed_macro_body,
-};
+use crate::ast::macro_descent::{BoundedMacroVisitor, visit_bounded_macro, visit_item_macro_body};
 use crate::rules_catalog::make_finding;
 use crate::strip::StrippedLine;
 
@@ -20,6 +18,12 @@ use crate::strip::StrippedLine;
 enum ApiVisibility {
     Public,
     NonPublic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImplKind {
+    NoneOrInherent,
+    TraitImpl,
 }
 
 impl ApiVisibility {
@@ -48,6 +52,7 @@ pub(crate) fn collect_ast_signature_findings(
         raw_lines,
         stripped,
         trait_vis: ApiVisibility::NonPublic,
+        impl_kind: ImplKind::NoneOrInherent,
         macro_depth: 0,
         findings,
     };
@@ -59,6 +64,7 @@ struct SignatureVisitor<'a> {
     raw_lines: &'a [&'a str],
     stripped: &'a [StrippedLine],
     trait_vis: ApiVisibility,
+    impl_kind: ImplKind,
     macro_depth: u8,
     findings: &'a mut Vec<Finding>,
 }
@@ -80,7 +86,7 @@ impl SignatureVisitor<'_> {
             .unwrap_or("")
             .trim();
 
-        if sig_has_borrowed_owned_param(sig) {
+        if self.impl_kind != ImplKind::TraitImpl && sig_has_borrowed_owned_param(sig) {
             self.findings.push(make_finding(
                 "RUST_BORROWED_OWNED_PARAM",
                 self.file,
@@ -107,12 +113,27 @@ impl SignatureVisitor<'_> {
     }
 }
 
+impl BoundedMacroVisitor for SignatureVisitor<'_> {
+    fn macro_depth_mut(&mut self) -> &mut u8 {
+        &mut self.macro_depth
+    }
+}
+
 impl<'ast> Visit<'ast> for SignatureVisitor<'_> {
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
         let prev = self.trait_vis;
         self.trait_vis = ApiVisibility::from_syn(&node.vis);
         visit::visit_item_trait(self, node);
         self.trait_vis = prev;
+    }
+
+    fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
+        let prev = self.impl_kind;
+        if node.trait_.is_some() {
+            self.impl_kind = ImplKind::TraitImpl;
+        }
+        visit::visit_item_impl(self, node);
+        self.impl_kind = prev;
     }
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
@@ -135,14 +156,7 @@ impl<'ast> Visit<'ast> for SignatureVisitor<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast Macro) {
-        if self.macro_depth >= MAX_MACRO_DEPTH {
-            return;
-        }
-        if let Some(body) = parse_macro_body(mac) {
-            self.macro_depth += 1;
-            visit_parsed_macro_body(self, &body);
-            self.macro_depth -= 1;
-        }
+        visit_bounded_macro(self, mac);
     }
 }
 
@@ -330,6 +344,7 @@ pub fn arr_err() -> [Box<dyn std::error::Error>; 1] { todo!() }
 pub trait PubApi { fn api_m(&self, b: bool) -> Box<dyn std::error::Error>; }
 trait PrivApi { fn priv_m(&self) -> Box<dyn std::error::Error>; }
 impl PubApi for () { fn api_m(&self, b: bool) -> Box<dyn std::error::Error> { todo!() } }
+impl From<&String> for () { fn from(_: &String) -> Self {} }
 ";
         assert!(syn::parse_file(src).is_ok());
         let findings = test_file(src);

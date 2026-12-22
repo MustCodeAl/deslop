@@ -3,14 +3,15 @@
 use std::collections::BTreeSet;
 
 use core_contract::types::{FileScope, Finding, Lang};
+use core_scanner::alloc_util::LineIndex;
 use core_scanner::walker::{ScannedFile, read_file_text};
-use oxc_allocator::Allocator;
 use oxc_ast::ast::{ImportExpression, Statement};
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use rayon::prelude::*;
 
+use crate::ast::with_ts_allocator;
 use crate::rules_catalog::build_ts_finding;
 
 /// Checks `ts_layer_order` dependency direction across production TypeScript files.
@@ -88,9 +89,13 @@ fn resolve_path_layer<'a>(rel_path: &str, layers: &'a [String]) -> Option<(usize
         }
         if pat.contains('/') {
             if parent == pat
-                || parent.starts_with(&format!("{pat}/"))
-                || parent.contains(&format!("/{pat}/"))
-                || parent.ends_with(&format!("/{pat}"))
+                || parent.strip_prefix(pat).is_some_and(|r| r.starts_with('/'))
+                || parent.strip_suffix(pat).is_some_and(|l| l.ends_with('/'))
+                || parent.match_indices(pat).any(|(idx, _)| {
+                    idx > 0
+                        && parent.as_bytes().get(idx - 1) == Some(&b'/')
+                        && parent.as_bytes().get(idx + pat.len()) == Some(&b'/')
+                })
             {
                 return Some((rank, layer.as_str()));
             }
@@ -140,35 +145,29 @@ fn normalize_posix_path(raw: &str) -> Option<String> {
 
 fn extract_import_specifiers(file: &ScannedFile, raw: &str) -> Vec<(String, usize)> {
     let source_type = SourceType::from_path(&file.rel_path).unwrap_or_else(|_| SourceType::ts());
-    let allocator = Allocator::default();
-    let ret = Parser::new(&allocator, raw, source_type).parse();
-    if ret.panicked || !ret.errors.is_empty() {
-        return extract_specifiers_lexical(raw);
-    }
+    with_ts_allocator(|allocator| {
+        let ret = Parser::new(allocator, raw, source_type).parse();
+        if ret.panicked || !ret.errors.is_empty() {
+            return extract_specifiers_lexical(raw);
+        }
 
-    let mut starts = Vec::with_capacity(64);
-    starts.push(0usize);
-    for (idx, _) in raw.match_indices('\n') {
-        starts.push(idx + 1);
-    }
-    let mut collector = ImportCollector {
-        starts,
-        found: Vec::new(),
-    };
-    collector.visit_program(&ret.program);
-    collector.found
+        let mut collector = ImportCollector {
+            lines: LineIndex::new(raw),
+            found: Vec::new(),
+        };
+        collector.visit_program(&ret.program);
+        collector.found
+    })
 }
 
 struct ImportCollector {
-    starts: Vec<usize>,
+    lines: LineIndex,
     found: Vec<(String, usize)>,
 }
 
 impl ImportCollector {
     fn line_of(&self, offset: u32) -> usize {
-        self.starts
-            .partition_point(|&s| s <= offset as usize)
-            .max(1)
+        self.lines.line_of(offset as usize)
     }
 }
 

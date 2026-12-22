@@ -1,8 +1,7 @@
 //! Symlink-safe parallel file walker and git repository state helpers.
 
+use std::alloc::Global;
 use std::collections::BTreeSet;
-use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -70,13 +69,7 @@ pub fn read_file_text(file: &ScannedFile) -> Option<&str> {
             } else {
                 MAX_SOURCE_READ_BYTES
             };
-            let handle = fs::File::open(&file.abs_path).ok()?;
-            let limit = u64::try_from(cap.saturating_add(1)).unwrap_or(u64::MAX);
-            let mut buf = Vec::new();
-            handle.take(limit).read_to_end(&mut buf).ok()?;
-            if buf.len() > cap {
-                return None;
-            }
+            let buf = crate::alloc_util::read_bounded_bytes_in(&file.abs_path, cap, Global)?;
             String::from_utf8(buf).ok()
         })
         .as_deref()
@@ -91,6 +84,7 @@ const DEFAULT_SKIP_DIRS: &[&str] = &[
     "vendor",
     ".deslop",
     ".ohmyrust",
+    ".tokensave",
 ];
 
 struct CollectorBuilder<'a> {
@@ -102,7 +96,7 @@ impl<'s> ParallelVisitorBuilder<'s> for CollectorBuilder<'s> {
     fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
         Box::new(CollectorWorker {
             root: self.root,
-            local: Vec::new(),
+            local: Vec::with_capacity(64),
             collected: self.collected,
         })
     }
@@ -289,19 +283,26 @@ fn classify_file(name: &str) -> (Lang, bool) {
 /// Public scope classification reusable by tests and scanners.
 #[must_use]
 pub fn classify_scope(rel: &str, name: &str) -> FileScope {
-    let segs: Vec<&str> = rel.split('/').collect();
-    if segs.iter().any(|&s| s == "benches" || s == "bench") || name.ends_with("_bench.rs") {
+    let mut is_example = false;
+    let mut is_test_dir = false;
+    for seg in rel.split('/') {
+        match seg {
+            "benches" | "bench" => return FileScope::Bench,
+            "examples" | "example" => is_example = true,
+            "tests" | "test" | "__tests__" | "testdata" => is_test_dir = true,
+            _ => {}
+        }
+    }
+    if name.ends_with("_bench.rs") {
         return FileScope::Bench;
     }
-    if segs.iter().any(|&s| s == "examples" || s == "example") {
+    if is_example {
         return FileScope::Example;
     }
     if name == "build.rs" && !rel.contains("/src/") && rel != "src/build.rs" {
         return FileScope::BuildScript;
     }
-    if segs
-        .iter()
-        .any(|&s| matches!(s, "tests" | "test" | "__tests__" | "testdata"))
+    if is_test_dir
         || name == "tests.rs"
         || name.ends_with("_test.rs")
         || name.ends_with("_tests.rs")

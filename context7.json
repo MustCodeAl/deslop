@@ -1,0 +1,33 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "deslop",
+  "description": "Lean, high-performance Rust engineering harness that stops AI-generated code slop, architectural drift, security hazards, and dishonest verification across Rust, Go, TypeScript, and cross-language contracts.",
+  "folders": [
+    "docs",
+    "ai"
+  ],
+  "excludeFolders": [
+    "target",
+    ".git",
+    ".tokensave",
+    ".deslop",
+    ".claude-plugin",
+    ".cursor-plugin",
+    ".agents",
+    "skills",
+    "agents",
+    "crates"
+  ],
+  "excludeFiles": [
+    "Cargo.lock",
+    "LICENSE"
+  ],
+  "rules": [
+    "Run `deslop check --changed --strict` after edits for sub-second D0 static verification before invoking compilers.",
+    "Run `deslop gate --phase post-build --strict --receipt .deslop/receipt.json` before completing work; never hide or misrepresent DEGRADED or TAINTED verdicts.",
+    "Waivers (`deslop waive`) are strictly human-only CLI governance and are intentionally excluded from the MCP server.",
+    "Use `deslop mcp install --provider <claude|codex|cursor|antigravity|all>` (with `--dry-run` to preview) to register the stdio MCP server.",
+    "Run `deslop ai sync --check` in CI to verify zero drift between canonical `ai/` sources and generated plugin/Antigravity manifests.",
+    "Keep production Rust files under 500 lines and respect the lower-triangular `crate_order` enforced by `deslop dsm` and `CORE_BOUNDARY_DAG`."
+  ]
+}

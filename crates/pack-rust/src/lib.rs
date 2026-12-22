@@ -1,10 +1,12 @@
-//! Flagship Rust verification pack: 36 fast D0 static rules, lockfile/timing analysis, D1 build gate, doctor, and init.
+//! Flagship Rust verification pack: 47 fast D0 static rules (including BeautifulRust checks), lockfile/timing analysis, D1 build gate, doctor, and init.
 
 mod ast;
 pub mod build_gate;
 pub mod crate_context;
+mod crate_context_meta;
 mod crate_guides;
 pub mod deps;
+mod doctor_cache;
 pub mod doctor_init;
 pub mod local_api;
 pub mod rules_catalog;
@@ -67,6 +69,26 @@ impl LanguagePack for RustPack {
         }
         if let Some(cargo) = probe_tool("cargo", "--version", root) {
             tools.insert("cargo".to_string(), cargo);
+        }
+        if let Some(deslopfy) = probe_tool("cargo-deslopfy", "--version", root) {
+            tools.insert("cargo-deslopfy".to_string(), deslopfy);
+        }
+        if let Some(mbx) = probe_tool("mbx", "--version", root) {
+            tools.insert("mbx".to_string(), mbx);
+        }
+        for extra in [
+            "cargo-audit",
+            "cargo-geiger",
+            "cargo-llvm-cov",
+            "cargo-careful",
+            "cargo-mutants",
+            "cargo-anneal",
+            "cargo-hakari",
+            "cargo-vet",
+        ] {
+            if let Some(ver) = probe_tool(extra, "--version", root) {
+                tools.insert(extra.to_string(), ver);
+            }
         }
         let mut locks = BTreeMap::new();
         for sub in WorkspaceRoots::discover_on_disk(root).rust_roots() {

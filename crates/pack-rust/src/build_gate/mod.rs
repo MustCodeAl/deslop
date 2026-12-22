@@ -1,5 +1,6 @@
-//! Post-build D1 Rust verification steps (`fmt`, `clippy`, `test`, `doc`, `deny`, `machete`, `deslop-please`) and target-triggered `rust_kani`.
+//! Post-build D1 Rust verification steps (`fmt`, `clippy`, `test`, `doc`, `deny`, `machete`, `deslop-please`, `deslopfy`) and target-triggered `rust_kani`.
 
+mod extra_tools;
 mod helpers;
 pub use helpers::{repo_has_kani_proofs, repo_has_semver_target};
 
@@ -9,7 +10,7 @@ use core_contract::types::{Layer, Phase, RepoConfig, Status, StepResult};
 use core_io::{probe_tool, run_command_bounded};
 use core_runner::pack::{FailFastMode, GateContext, missing_tool_step};
 use core_runner::step_exec::{
-    GATE_STEP_TIMEOUT_MS, qualify_step_name, run_bounded_step, run_bounded_step_env,
+    gate_step_timeout_ms, qualify_step_name, run_bounded_step, run_bounded_step_env,
     should_skip_step, step_from_command_output,
 };
 use core_scanner::workspace_roots::WorkspaceRoots;
@@ -46,6 +47,7 @@ pub fn run_rust_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
         ("rust_deny", run_deny_step),
         ("rust_machete", run_machete_step),
         ("rust_deslop_please", run_deslop_please_step),
+        ("rust_deslopfy", run_deslopfy_step),
     ];
 
     let mut steps = Vec::new();
@@ -90,6 +92,10 @@ pub fn run_rust_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
             if failed && ctx.fail_fast == FailFastMode::StopOnFailure {
                 return steps;
             }
+        }
+
+        if extra_tools::run_extra_rust_steps(ctx, sub, target_root, &mut steps) {
+            return steps;
         }
     }
 
@@ -151,7 +157,24 @@ fn run_fmt_step(root: &Path, _cfg: &RepoConfig) -> StepResult {
     )
 }
 
+/// Detects whether `mbx` (`mr-boxington`) can accelerate Rust build-gate steps
+/// without conflicting with an explicit `RUSTC_WRAPPER` or `DESLOP_DISABLE_MBX`.
+fn cargo_driver(root: &Path) -> &'static str {
+    if std::env::var_os("DESLOP_DISABLE_MBX").is_some() {
+        return "cargo";
+    }
+    if std::env::var_os("RUSTC_WRAPPER").is_some_and(|v| !v.is_empty()) {
+        return "cargo";
+    }
+    if probe_tool("mbx", "--version", root).is_some() {
+        "mbx"
+    } else {
+        "cargo"
+    }
+}
+
 fn run_clippy_step(root: &Path, cfg: &RepoConfig) -> StepResult {
+    let driver = cargo_driver(root);
     let mut owned = vec![
         "clippy".to_string(),
         "--workspace".to_string(),
@@ -160,12 +183,17 @@ fn run_clippy_step(root: &Path, cfg: &RepoConfig) -> StepResult {
     owned.extend(feature_args(cfg));
     owned.extend(["--".to_string(), "-D".to_string(), "warnings".to_string()]);
     let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let ok_msg = if driver == "mbx" {
+        "Clippy passed with zero warnings (via mbx cache)"
+    } else {
+        "Clippy passed with zero warnings"
+    };
     run_bounded_step(
         "rust_clippy",
-        "cargo",
+        driver,
         &refs,
         root,
-        "Clippy passed with zero warnings",
+        ok_msg,
         "Clippy reported warnings or errors — fix them before proceeding.",
     )
 }
@@ -192,6 +220,9 @@ fn run_test_step(root: &Path, cfg: &RepoConfig) -> StepResult {
         if nextest.status != Status::Pass {
             return nextest;
         }
+        if is_binary_only_single_crate(root) {
+            return nextest;
+        }
         let mut doc_args = vec![
             "test".to_string(),
             "--workspace".to_string(),
@@ -199,33 +230,63 @@ fn run_test_step(root: &Path, cfg: &RepoConfig) -> StepResult {
         ];
         doc_args.extend(feat);
         let doc_refs: Vec<&str> = doc_args.iter().map(String::as_str).collect();
+        let driver = cargo_driver(root);
+        let ok_doc = if driver == "mbx" {
+            "Workspace unit, integration, and doc tests passed cleanly (via mbx cache)"
+        } else {
+            "Workspace unit, integration, and doc tests passed cleanly"
+        };
         let mut doc = run_test_cmd_step(
             "rust_test",
-            "cargo",
+            driver,
             &doc_refs,
             root,
-            "Workspace unit, integration, and doc tests passed cleanly",
-            "Doctests failed.",
+            ok_doc,
+            "cargo-nextest passed, but doctests failed.",
         );
+        if doc.status == Status::Fail
+            && doc
+                .details
+                .iter()
+                .any(|d| d.contains("no library targets found"))
+        {
+            let mut ok = nextest;
+            ok.summary =
+                "Workspace tests passed via cargo-nextest (no library targets for doctests)"
+                    .to_string();
+            return ok;
+        }
         doc.duration_ms = doc.duration_ms.saturating_add(nextest.duration_ms);
         doc.test_counts = combine_test_counts(nextest.test_counts, doc.test_counts);
         return doc;
     }
 
+    let driver = cargo_driver(root);
+    let ok_test = if driver == "mbx" {
+        "All workspace unit, integration, and doc tests passed (via mbx cache)"
+    } else {
+        "All workspace unit, integration, and doc tests passed"
+    };
     let mut test_args = vec!["test".to_string(), "--workspace".to_string()];
     test_args.extend(feat);
     let test_refs: Vec<&str> = test_args.iter().map(String::as_str).collect();
     run_test_cmd_step(
         "rust_test",
-        "cargo",
+        driver,
         &test_refs,
         root,
-        "All workspace unit, integration, and doc tests passed",
+        ok_test,
         "Cargo tests failed.",
     )
 }
 
 fn run_doc_step(root: &Path, cfg: &RepoConfig) -> StepResult {
+    let driver = cargo_driver(root);
+    let ok_doc = if driver == "mbx" {
+        "Rustdoc built cleanly with zero broken links or doc warnings (via mbx cache)"
+    } else {
+        "Rustdoc built cleanly with zero broken links or doc warnings"
+    };
     let mut doc_args = vec![
         "doc".to_string(),
         "--workspace".to_string(),
@@ -235,34 +296,63 @@ fn run_doc_step(root: &Path, cfg: &RepoConfig) -> StepResult {
     let refs: Vec<&str> = doc_args.iter().map(String::as_str).collect();
     run_bounded_step_env(
         "rust_doc",
-        "cargo",
+        driver,
         &refs,
         &[("RUSTDOCFLAGS", "-D warnings")],
         root,
-        "Rustdoc built cleanly with zero broken links or doc warnings",
+        ok_doc,
         "Rustdoc reported broken intra-doc links or warnings (`RUSTDOCFLAGS=-D warnings`).",
     )
 }
 
+fn find_deny_config(root: &Path) -> Option<PathBuf> {
+    let mut cur = Some(root);
+    for _ in 0..=4 {
+        let dir = cur?;
+        let candidate = dir.join("deny.toml");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+fn is_binary_only_single_crate(root: &Path) -> bool {
+    if root.join("src/lib.rs").is_file() {
+        return false;
+    }
+    let Ok(toml) = std::fs::read_to_string(root.join("Cargo.toml")) else {
+        return false;
+    };
+    !toml.contains("[workspace]") && !toml.contains("[lib]")
+}
+
 fn run_deny_step(root: &Path, _cfg: &RepoConfig) -> StepResult {
-    if !root.join("deny.toml").is_file() {
+    let Some(deny_cfg) = find_deny_config(root) else {
         return StepResult {
             name: "rust_deny".to_string(),
             layer: Layer::BuildD1,
             status: Status::Degraded,
             duration_ms: 0,
-            summary: "No `deny.toml` found; license and advisory checks were skipped. Run `deslop init --apply` to create one.".to_string(),
+            summary: "No `deny.toml` found in crate or parent directories; license and advisory checks were skipped. Run `deslop init --apply` to create one.".to_string(),
             details: Vec::new(),
             test_counts: None,
         };
-    }
+    };
     if probe_tool("cargo-deny", "--version", root).is_none() {
         return missing_tool_step("rust_deny", "cargo install cargo-deny --locked");
     }
+    let cfg_str = deny_cfg.to_string_lossy().to_string();
+    let args: Vec<&str> = if deny_cfg.parent() == Some(root) {
+        vec!["deny", "check"]
+    } else {
+        vec!["deny", "--config", cfg_str.as_str(), "check"]
+    };
     run_bounded_step(
         "rust_deny",
         "cargo",
-        &["deny", "check"],
+        &args,
         root,
         "cargo-deny passed licenses, advisories, bans, and sources",
         "cargo-deny reported license, ban, or security issues.",
@@ -299,19 +389,65 @@ fn run_machete_step(root: &Path, _cfg: &RepoConfig) -> StepResult {
     )
 }
 
-fn run_deslop_please_step(root: &Path, _cfg: &RepoConfig) -> StepResult {
-    let available = run_command_bounded("deslop-please", &["--help"], root, 3_000)
-        .is_ok_and(|out| out.exit_code == Some(0));
+fn run_deslop_please_step(root: &Path, cfg: &RepoConfig) -> StepResult {
+    let available = probe_tool("deslop-please", "--version", root).is_some()
+        || run_command_bounded("deslop-please", &["--help"], root, 3_000)
+            .is_ok_and(|out| out.exit_code == Some(0));
     if !available {
         return missing_tool_step("rust_deslop_please", "cargo install deslop-please --locked");
     }
-    run_bounded_step(
+    let mut owned = vec!["--lang".to_string(), "rust".to_string()];
+    owned.extend(feature_args(cfg));
+    if root.join(".deslop-please.allow").is_file() {
+        owned.push("--allow".to_string());
+        owned.push(".deslop-please.allow".to_string());
+    }
+    let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let timeout_ms = gate_step_timeout_ms();
+    let outcome = run_command_bounded("deslop-please", &refs, root, timeout_ms);
+    let notes: Vec<String> = outcome
+        .as_ref()
+        .ok()
+        .filter(|o| !o.timed_out && o.exit_code == Some(0))
+        .map(|o| {
+            o.stdout
+                .lines()
+                .chain(o.stderr.lines())
+                .map(str::trim)
+                .filter(|l| l.starts_with("note:") || l.contains("allowed entries"))
+                .take(8)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut step = step_from_command_output(
         "rust_deslop_please",
         "deslop-please",
-        &[],
-        root,
-        "No module cycles, tangles, field leaks, shallow modules, wide dirs, or long files",
+        timeout_ms,
+        outcome,
+        "No module cycles, tangles, field leaks, shallow modules, wide dirs, long files, or time-in-test issues",
         "Structural architecture lints failed in deslop-please.",
+    );
+    if step.status == Status::Pass && !notes.is_empty() {
+        step.details = notes;
+    }
+    step
+}
+
+fn run_deslopfy_step(root: &Path, _cfg: &RepoConfig) -> StepResult {
+    let available = probe_tool("cargo-deslopfy", "--version", root).is_some()
+        || run_command_bounded("cargo", &["deslopfy", "--help"], root, 3_000)
+            .is_ok_and(|out| out.exit_code == Some(0));
+    if !available {
+        return missing_tool_step("rust_deslopfy", "cargo install deslopfy --locked");
+    }
+    run_bounded_step(
+        "rust_deslopfy",
+        "cargo",
+        &["deslopfy"],
+        root,
+        "deslopfy passed with zero AI-slop or bug-prone Rust findings",
+        "deslopfy reported AI-slop or bug-prone Rust patterns — fix the findings or configure deslopfy.toml.",
     )
 }
 
@@ -323,20 +459,15 @@ fn run_test_cmd_step(
     ok_summary: &str,
     fail_summary: &str,
 ) -> StepResult {
-    let outcome = run_command_bounded(program, args, root, GATE_STEP_TIMEOUT_MS);
+    let timeout_ms = gate_step_timeout_ms();
+    let outcome = run_command_bounded(program, args, root, timeout_ms);
     let counts = outcome
         .as_ref()
         .ok()
         .filter(|out| !out.timed_out && out.exit_code == Some(0))
         .and_then(|out| parse_cargo_test_counts(&out.stdout, &out.stderr));
-    let mut step = step_from_command_output(
-        name,
-        program,
-        GATE_STEP_TIMEOUT_MS,
-        outcome,
-        ok_summary,
-        fail_summary,
-    );
+    let mut step =
+        step_from_command_output(name, program, timeout_ms, outcome, ok_summary, fail_summary);
     step.test_counts = counts;
     step
 }

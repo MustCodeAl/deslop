@@ -8,6 +8,9 @@ use core_ratchet::reason::validate_reason;
 use core_scanner::rules::extract_reason_attr;
 use core_scanner::walker::ScannedFile;
 
+use super::test_mods::{
+    collect_until_balanced, extract_attr_lint_tokens, extract_safety_justification,
+};
 use crate::rules_catalog::make_finding;
 use crate::strip::{StrippedLine, has_method_call, has_word};
 
@@ -60,28 +63,7 @@ pub(crate) fn check_unsafe_and_lint_attrs(
     let raw = raw_lines.get(idx).copied().unwrap_or("").trim();
 
     if has_unsafe_token(code) {
-        let mut safety_text = None;
-        let mut cur = idx;
-        if let Some(pos) = raw.find("SAFETY:") {
-            safety_text = Some(raw[pos + "SAFETY:".len()..].trim().to_string());
-        } else {
-            while cur > 0 {
-                cur -= 1;
-                let prev = raw_lines[cur].trim();
-                if prev.is_empty() || prev.starts_with("#[") {
-                    continue;
-                }
-                if let Some(pos) = prev.find("SAFETY:") {
-                    safety_text = Some(prev[pos + "SAFETY:".len()..].trim().to_string());
-                    break;
-                }
-                if prev.starts_with("//") {
-                    continue;
-                }
-                break;
-            }
-        }
-        match safety_text {
+        match extract_safety_justification(raw_lines, idx) {
             None => findings.push(make_finding("RUST_UNDOCUMENTED_UNSAFE", file, line_no, raw)),
             Some(ref text) if validate_reason(text).is_err() => {
                 findings.push(make_finding("RUST_WEAK_SAFETY_COMMENT", file, line_no, raw));
@@ -97,7 +79,7 @@ pub(crate) fn check_unsafe_and_lint_attrs(
     }
 
     let (stripped_span, end_idx) = collect_until_balanced(stripped, idx, 32);
-    let is_broad = is_allow && BROAD_ALLOW_GROUPS.iter().any(|g| stripped_span.contains(g));
+    let is_broad = is_allow && contains_broad_allow_group(&stripped_span);
     if is_broad {
         findings.push(make_finding("RUST_BROAD_ALLOW", file, line_no, raw));
     }
@@ -132,25 +114,10 @@ pub(crate) fn has_unsafe_token(code: &str) -> bool {
         || after.starts_with("extern")
 }
 
-fn collect_until_balanced(
-    lines: &[StrippedLine],
-    start: usize,
-    max_lines: usize,
-) -> (String, usize) {
-    let mut joined = String::new();
-    let mut depth = 0isize;
-    let mut end_idx = start;
-    for (offset, l) in lines.iter().enumerate().skip(start).take(max_lines) {
-        end_idx = offset;
-        joined.push(' ');
-        joined.push_str(l.code.trim());
-        depth += isize::try_from(l.code.matches('(').count()).unwrap_or(0);
-        depth -= isize::try_from(l.code.matches(')').count()).unwrap_or(0);
-        if depth <= 0 && l.code.contains(')') {
-            break;
-        }
-    }
-    (joined, end_idx)
+fn contains_broad_allow_group(stripped_span: &str) -> bool {
+    extract_attr_lint_tokens(stripped_span)
+        .iter()
+        .any(|tok| BROAD_ALLOW_GROUPS.contains(&tok.as_str()))
 }
 
 pub(crate) fn collect_fn_signature(lines: &[StrippedLine], start: usize) -> Option<String> {
@@ -280,6 +247,15 @@ pub(crate) fn is_silent_error_drop(lines: &[StrippedLine], start: usize) -> bool
             }
         }
     }
+    if stmt.contains("?;")
+        || stmt
+            .trim_end()
+            .trim_end_matches(';')
+            .trim_end()
+            .ends_with('?')
+    {
+        return false;
+    }
     FALLIBLE_DROP_METHODS
         .iter()
         .any(|m| has_method_call(&stmt, m))
@@ -353,6 +329,10 @@ pub(crate) fn has_piped_drain(full_code: &str) -> bool {
         || full_code.contains(".stderr.take()")
         || full_code.contains("stdout.as_mut()")
         || full_code.contains("stderr.as_mut()")
+        || full_code.contains("BufReader::new(stdout")
+        || full_code.contains("BufReader::new(stderr")
+        || full_code.contains("stdout.read_")
+        || full_code.contains("stderr.read_")
 }
 
 fn join_rel(dir: &str, child: &str) -> String {
@@ -360,54 +340,6 @@ fn join_rel(dir: &str, child: &str) -> String {
         child.to_string()
     } else {
         format!("{dir}/{child}")
-    }
-}
-
-pub(crate) fn missing_mod_target(
-    lines: &[StrippedLine],
-    idx: usize,
-    file: &ScannedFile,
-    path_index: &BTreeSet<&str>,
-) -> Option<String> {
-    let trimmed = lines[idx].code.trim();
-    if idx > 0 && lines[idx - 1].code.contains("#[path") {
-        return None;
-    }
-    let after_vis = trimmed
-        .strip_prefix("pub(crate) ")
-        .or_else(|| trimmed.strip_prefix("pub(super) "))
-        .or_else(|| trimmed.strip_prefix("pub "))
-        .unwrap_or(trimmed);
-    let after_mod = after_vis.strip_prefix("mod ")?.trim();
-    let name = after_mod.strip_suffix(';')?.trim();
-    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return None;
-    }
-    let parent = file.abs_path.parent()?;
-    let file_stem = file.abs_path.file_stem()?.to_str()?;
-    let rel_parent = file.rel_path.rsplit_once('/').map_or("", |(d, _)| d);
-    let rel_base = if matches!(file_stem, "lib" | "main" | "mod") {
-        rel_parent.to_string()
-    } else {
-        join_rel(rel_parent, file_stem)
-    };
-    let rel_rs = join_rel(&rel_base, &format!("{name}.rs"));
-    let rel_mod = join_rel(&rel_base, &format!("{name}/mod.rs"));
-    if path_index.contains(rel_rs.as_str()) || path_index.contains(rel_mod.as_str()) {
-        return None;
-    }
-
-    let search_base = if matches!(file_stem, "lib" | "main" | "mod") {
-        parent.to_path_buf()
-    } else {
-        parent.join(file_stem)
-    };
-    let rs_candidate = search_base.join(format!("{name}.rs"));
-    let mod_candidate = search_base.join(name).join("mod.rs");
-    if rs_candidate.is_file() || mod_candidate.is_file() {
-        None
-    } else {
-        Some(name.to_string())
     }
 }
 

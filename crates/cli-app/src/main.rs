@@ -1,12 +1,15 @@
 //! `deslop` CLI entrypoint.
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod args;
-mod args_mcp;
-mod args_sub;
-mod args_types;
 mod cmd_ai;
 mod cmd_arch;
+mod cmd_catalog;
+mod cmd_lifecycle;
 mod cmd_mcp;
+mod cmd_mcp_config;
 mod cmd_receipt;
 mod cmd_rust;
 mod commands;

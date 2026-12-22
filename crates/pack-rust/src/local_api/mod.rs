@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::deps::parse_semver_key;
+
 use core_scanner::dsm::workspace_member_dirs;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -285,15 +287,6 @@ fn parse_manifest_meta(raw: &str) -> ManifestMeta {
 
 fn crate_names_match(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || a.replace('-', "_") == b.replace('-', "_")
-}
-
-fn parse_semver_key(version: &str) -> (u64, u64, u64, String) {
-    let (core, pre) = version.split_once('-').unwrap_or((version, ""));
-    let mut nums = core.split('.');
-    let major = nums.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let minor = nums.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let patch = nums.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    (major, minor, patch, pre.to_string())
 }
 
 #[cfg(test)]

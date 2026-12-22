@@ -1,15 +1,22 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
-  "description": "Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
+  "agents": "./agents/",
+  "description": "Lean static checks, architectural layering, and honest verification receipts for Rust, Go, and TypeScript.",
   "displayName": "deslop",
+  "hooks": "./.claude/settings.json",
   "keywords": [
     "deslop",
     "rust",
     "go",
     "typescript",
-    "verification"
+    "verification",
+    "linting",
+    "mcp",
+    "receipts"
   ],
   "license": "MIT",
+  "mcpServers": "./.mcp.json",
   "name": "deslop",
-  "version": "0.1.0"
+  "skills": "./skills/",
+  "version": "0.5.0"
 }

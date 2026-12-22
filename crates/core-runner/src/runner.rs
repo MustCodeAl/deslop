@@ -17,9 +17,11 @@ use core_receipt::builder::{GitDirtyState, ReceiptInput, build_receipt, receipt_
 use core_scanner::rules::scan_core_filtered;
 use core_scanner::walker::{ScannedFile, discover_files, git_changed_files, git_head_and_dirty};
 
+use crate::companion_findings::collect_companion_findings;
+use crate::companion_util::WorkspaceFiles;
+use crate::doctor_companions::{merge_with_steps, run_companion_gate_steps};
 use crate::pack::{
-    DoctorCheck, FailFastMode, GateContext, InitAction, InitExecutable, LanguagePack, ProbeLevel,
-    ScanContext,
+    DoctorCheck, FailFastMode, GateContext, InitAction, InitExecutable, LanguagePack, ScanContext,
 };
 use crate::step_exec::{evaluate_optional_baseline, repo_has_gha_workflows, run_gha_zizmor_step};
 
@@ -84,6 +86,8 @@ pub struct GateOptions {
     pub lang_filter: Option<Lang>,
     /// Steps skipped via `--skip`.
     pub skip_steps: Vec<String>,
+    /// Extra deep Rust tools enabled via `--with` (`audit`, `geiger`, `llvm-cov`, `careful`, `mutants`, `all`).
+    pub with_steps: Vec<String>,
     /// Whether to stop running subsequent steps after a failure.
     pub fail_fast: FailFastMode,
     /// Optional path where `receipt.json` should be written atomically.
@@ -102,6 +106,7 @@ impl GateOptions {
             phase,
             lang_filter: None,
             skip_steps: Vec::new(),
+            with_steps: Vec::new(),
             fail_fast: FailFastMode::RunAll,
             receipt_path: None,
             today_ymd: today_ymd(),
@@ -149,24 +154,49 @@ pub fn run_check(
     let disabled: BTreeSet<&str> = config.disabled_rules.iter().map(String::as_str).collect();
     let mut assumptions = CodeAssumptions::default();
 
-    for pack in &enabled_packs {
-        let scan = pack.scan_static(&ctx);
-        raw_findings.extend(
-            scan.findings
-                .into_iter()
-                .filter(|f| !disabled.contains(f.rule_id.as_str())),
-        );
-        assumptions.allow_attributes += scan.assumptions.allow_attributes;
-        assumptions.unsafe_blocks += scan.assumptions.unsafe_blocks;
-        assumptions.ffi_externs += scan.assumptions.ffi_externs;
-        assumptions.inline_asm += scan.assumptions.inline_asm;
-        for (cap, count) in scan.assumptions.capabilities {
-            if count > 0 {
-                let entry = assumptions.capabilities.entry(cap).or_insert(0);
-                *entry = entry.saturating_add(count);
+    let workspace_files = if files_to_scan.is_empty() {
+        WorkspaceFiles::Empty
+    } else {
+        WorkspaceFiles::HasSources
+    };
+    let changed_set: Option<BTreeSet<&str>> = match opts.scope {
+        ScanScope::FullRepo => None,
+        ScanScope::ChangedOnly => Some(files_to_scan.iter().map(|f| f.rel_path.as_str()).collect()),
+    };
+
+    let companion_findings = std::thread::scope(|scope| {
+        let h_comp = scope.spawn(|| {
+            collect_companion_findings(
+                root,
+                workspace_files,
+                changed_set.as_ref(),
+                &config.exclude_dirs,
+                opts.lang_filter,
+                &disabled,
+                config.rust_min_coverage_lines,
+            )
+        });
+        for pack in &enabled_packs {
+            let scan = pack.scan_static(&ctx);
+            raw_findings.extend(
+                scan.findings
+                    .into_iter()
+                    .filter(|f| !disabled.contains(f.rule_id.as_str())),
+            );
+            assumptions.allow_attributes += scan.assumptions.allow_attributes;
+            assumptions.unsafe_blocks += scan.assumptions.unsafe_blocks;
+            assumptions.ffi_externs += scan.assumptions.ffi_externs;
+            assumptions.inline_asm += scan.assumptions.inline_asm;
+            for (cap, count) in scan.assumptions.capabilities {
+                if count > 0 {
+                    let entry = assumptions.capabilities.entry(cap).or_insert(0);
+                    *entry = entry.saturating_add(count);
+                }
             }
         }
-    }
+        h_comp.join().unwrap_or_default()
+    });
+    raw_findings.extend(companion_findings);
 
     let (project_waivers, mut waiver_file_findings) = load_project_waivers(root);
     let waiver_outcome = apply_waivers(
@@ -212,10 +242,7 @@ pub fn run_check(
         .iter()
         .filter(|f| f.severity == Severity::Warning)
         .count();
-    let penalty = errors
-        .saturating_mul(15)
-        .saturating_add(warnings.saturating_mul(5));
-    let score = 100u32.saturating_sub(u32::try_from(penalty).unwrap_or(100));
+    let score = crate::step_exec::compute_audit_score(errors, warnings, files_to_scan.len());
 
     assumptions.waived_count = waiver_outcome.waived_count;
     assumptions.expired_waivers = waiver_outcome.expired_waivers;
@@ -248,7 +275,8 @@ pub fn run_gate(
     opts: GateOptions,
     packs: &[&dyn LanguagePack],
 ) -> Result<GateReport, String> {
-    let config = load_repo_config(root)?;
+    let mut config = load_repo_config(root)?;
+    merge_with_steps(&mut config.rust_deep_checks, &opts.with_steps)?;
     let check_opts = CheckOptions {
         scope: ScanScope::FullRepo,
         lang_filter: opts.lang_filter,
@@ -302,6 +330,18 @@ pub fn run_gate(
                 failed_already = true;
             }
             steps.extend(pack_steps);
+        }
+        if !(opts.fail_fast == FailFastMode::StopOnFailure && failed_already)
+            && run_companion_gate_steps(
+                root,
+                opts.phase,
+                &opts.skip_steps,
+                opts.fail_fast,
+                &config,
+                &mut steps,
+            )
+        {
+            failed_already = true;
         }
         if opts.phase == Phase::PrePr
             && !(opts.fail_fast == FailFastMode::StopOnFailure && failed_already)
@@ -374,22 +414,7 @@ pub fn run_doctor(root: &Path, packs: &[&dyn LanguagePack]) -> Vec<DoctorCheck> 
             }
         }
     });
-    if repo_has_gha_workflows(root) {
-        all_checks.push(match core_io::probe_tool("zizmor", "--version", root) {
-            Some(ver) => DoctorCheck {
-                name: "zizmor".to_string(),
-                level: ProbeLevel::Healthy,
-                observation: ver,
-                action: String::new(),
-            },
-            None => DoctorCheck {
-                name: "zizmor".to_string(),
-                level: ProbeLevel::Degraded,
-                observation: "not installed".to_string(),
-                action: "Install `zizmor` (`brew install zizmor` or `cargo install zizmor --locked`) for PrePr workflow security audits.".to_string(),
-            },
-        });
-    }
+    all_checks.extend(crate::doctor_companions::probe_companions(root));
     all_checks
 }
 
@@ -404,10 +429,12 @@ pub fn run_init(
 ) -> Result<Vec<InitAction>, String> {
     let config = load_repo_config(root)?;
     let enabled = select_packs(root, &config, None, packs);
-    let mut actions = Vec::new();
+    let enabled_langs: Vec<Lang> = enabled.iter().map(|p| p.lang()).collect();
+    let mut raw_actions = Vec::new();
     for pack in enabled {
-        actions.extend(pack.init_actions(root));
+        raw_actions.extend(pack.init_actions(root));
     }
+    let actions = crate::step_exec::merge_init_actions(raw_actions, &enabled_langs);
 
     if mode == ApplyMode::Apply {
         for action in &actions {

@@ -301,12 +301,12 @@ fn extract_dep_lines(raw: &str, doc: CrateManifestDoc) -> Vec<(String, usize)> {
             out.push((real_name.to_string(), line_no));
         }
     };
+    let _ = &doc.dev_dependencies;
     push_table(doc.dependencies);
-    push_table(doc.dev_dependencies);
     push_table(doc.build_dependencies);
     for target_doc in doc.target.into_values() {
+        let _ = &target_doc.dev_dependencies;
         push_table(target_doc.dependencies);
-        push_table(target_doc.dev_dependencies);
         push_table(target_doc.build_dependencies);
     }
     out

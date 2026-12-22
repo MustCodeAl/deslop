@@ -164,13 +164,21 @@ impl Status {
     }
 }
 
-/// Supported CLI output encodings.
+/// Supported CLI and agent output encodings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputFormat {
     /// Self-explanatory grouped terminal report.
     Human,
-    /// Structured JSON for automation and scripts.
+    /// Structured JSON with facets, organized groups, batch hints, and concurrency plan.
     Json,
+    /// Newline-delimited JSON (1 finding per line; streamable, zero outer wrapper).
+    Jsonl,
+    /// Clean GitHub-flavored Markdown tables grouped by dimension.
+    Markdown,
+    /// Tab-separated values (single header row; minimal token overhead for LLMs).
+    Tsv,
+    /// Ultra-dense pipe-delimited single-line records with 1-line schema header.
+    Compact,
     /// SARIF 2.1.0 for code-scanning integrations.
     Sarif,
     /// GitHub Actions workflow annotations (`::error` / `::warning`).

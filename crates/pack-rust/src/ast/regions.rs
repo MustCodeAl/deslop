@@ -8,9 +8,7 @@ use syn::{
     Attribute, Expr, File, ImplItemFn, Item, ItemImpl, ItemMacro, Macro, Token, TraitItemFn,
 };
 
-use crate::ast::macro_descent::{
-    MAX_MACRO_DEPTH, parse_macro_body, visit_item_macro_body, visit_parsed_macro_body,
-};
+use crate::ast::macro_descent::{BoundedMacroVisitor, visit_bounded_macro, visit_item_macro_body};
 use crate::strip::{StrippedLine, strip_rust_file};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -128,6 +126,12 @@ impl RegionVisitor {
     }
 }
 
+impl BoundedMacroVisitor for RegionVisitor {
+    fn macro_depth_mut(&mut self) -> &mut u8 {
+        &mut self.macro_depth
+    }
+}
+
 impl<'ast> Visit<'ast> for RegionVisitor {
     fn visit_file(&mut self, file: &'ast File) {
         if has_test_attr(&file.attrs) {
@@ -176,14 +180,7 @@ impl<'ast> Visit<'ast> for RegionVisitor {
     }
 
     fn visit_macro(&mut self, mac: &'ast Macro) {
-        if self.macro_depth >= MAX_MACRO_DEPTH {
-            return;
-        }
-        if let Some(body) = parse_macro_body(mac) {
-            self.macro_depth += 1;
-            visit_parsed_macro_body(self, &body);
-            self.macro_depth -= 1;
-        }
+        visit_bounded_macro(self, mac);
     }
 }
 

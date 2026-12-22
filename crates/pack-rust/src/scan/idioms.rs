@@ -2,7 +2,11 @@
 
 use core_ratchet::reason::validate_reason;
 
-use super::checks::collect_fn_signature;
+use core_contract::types::Finding;
+use core_scanner::walker::ScannedFile;
+
+use super::checks::{collect_fn_signature, has_box_dyn_error_pub_api, has_raw_bool_param};
+use crate::rules_catalog::make_finding;
 use crate::strip::{StrippedLine, has_word};
 
 /// Returns true when source sets crate/module-level `#[deny(warnings)]` or `#[forbid(warnings)]`.
@@ -258,4 +262,38 @@ pub(crate) fn has_lexical_utf8_slice(code: &str) -> bool {
         }
     }
     false
+}
+
+pub(crate) fn collect_lexical_signature_findings(
+    file: &ScannedFile,
+    raw_lines: &[&str],
+    stripped: &[StrippedLine],
+    findings: &mut Vec<Finding>,
+) {
+    for (idx, line) in stripped.iter().enumerate() {
+        if line.in_test {
+            continue;
+        }
+        let line_no = idx + 1;
+        let raw_line = raw_lines.get(idx).copied().unwrap_or("").trim();
+        if has_borrowed_owned_param(stripped, idx) {
+            findings.push(make_finding(
+                "RUST_BORROWED_OWNED_PARAM",
+                file,
+                line_no,
+                raw_line,
+            ));
+        }
+        if has_raw_bool_param(stripped, idx) {
+            findings.push(make_finding("RUST_RAW_BOOL_PARAM", file, line_no, raw_line));
+        }
+        if has_box_dyn_error_pub_api(stripped, idx) {
+            findings.push(make_finding(
+                "RUST_BOX_DYN_ERROR_API",
+                file,
+                line_no,
+                raw_line,
+            ));
+        }
+    }
 }

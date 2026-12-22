@@ -49,7 +49,7 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
         .and_then(|r| r.get("tools"))
         .and_then(Value::as_array)
         .unwrap();
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 14);
     assert!(!tools.iter().any(|t| {
         t.as_object()
             .and_then(|m| m.get("name"))

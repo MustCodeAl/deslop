@@ -1,12 +1,15 @@
 //! Environment diagnostics (`deslop doctor`) and dry-run-first starter setup (`deslop init`) for Rust.
 
-use std::fs;
 use std::path::Path;
 
 use core_io::{probe_tool, run_command_bounded};
 use core_runner::pack::{DoctorCheck, InitAction, InitExecutable, ProbeLevel};
 
-/// Probes Rust toolchain binaries and checks for conflicting `RUSTC_WRAPPER` settings.
+use crate::doctor_cache::{
+    check_mbx_integration, check_rustc_wrapper_conflict, check_worktree_and_build_cache,
+};
+
+/// Probes Rust toolchain binaries, `deslopfy`, `mbx`, and `RUSTC_WRAPPER` conflicts.
 #[must_use]
 pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
     let mut checks = Vec::new();
@@ -40,6 +43,70 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
                 "cargo install cargo-deny --locked",
             )
         });
+        let h_audit = scope.spawn(|| {
+            probe_optional(
+                "cargo-audit",
+                "--version",
+                root,
+                "cargo install cargo-audit --locked",
+            )
+        });
+        let h_geiger = scope.spawn(|| {
+            probe_optional(
+                "cargo-geiger",
+                "--version",
+                root,
+                "cargo install cargo-geiger --locked",
+            )
+        });
+        let h_llvm_cov = scope.spawn(|| {
+            probe_optional(
+                "cargo-llvm-cov",
+                "--version",
+                root,
+                "cargo install cargo-llvm-cov --locked && rustup component add llvm-tools-preview",
+            )
+        });
+        let h_careful = scope.spawn(|| {
+            probe_optional(
+                "cargo-careful",
+                "--version",
+                root,
+                "cargo install cargo-careful --locked && rustup component add rust-src --toolchain nightly",
+            )
+        });
+        let h_mutants = scope.spawn(|| {
+            probe_optional(
+                "cargo-mutants",
+                "--version",
+                root,
+                "cargo install cargo-mutants --locked",
+            )
+        });
+        let h_anneal = scope.spawn(|| {
+            probe_optional(
+                "cargo-anneal",
+                "--version",
+                root,
+                "cargo install --locked cargo-anneal && cargo anneal setup",
+            )
+        });
+        let h_hakari = scope.spawn(|| {
+            probe_optional(
+                "cargo-hakari",
+                "--version",
+                root,
+                "cargo install cargo-hakari --locked",
+            )
+        });
+        let h_vet = scope.spawn(|| {
+            probe_optional(
+                "cargo-vet",
+                "--version",
+                root,
+                "cargo install cargo-vet --locked",
+            )
+        });
         let h_machete = scope.spawn(|| {
             if let Some(ver) = probe_tool("cargo-shear", "--version", root) {
                 DoctorCheck {
@@ -57,14 +124,20 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
                 )
             }
         });
+        let h_nextest = scope.spawn(|| {
+            probe_optional(
+                "cargo-nextest",
+                "--version",
+                root,
+                "cargo install cargo-nextest --locked",
+            )
+        });
         let h_deslop_please = scope.spawn(|| {
-            let ok = run_command_bounded("deslop-please", &["--help"], root, 3_000)
-                .is_ok_and(|o| o.exit_code == Some(0));
-            if ok {
+            if let Some(ver) = probe_tool("deslop-please", "--version", root) {
                 DoctorCheck {
                     name: "deslop-please".to_string(),
                     level: ProbeLevel::Healthy,
-                    observation: "available on PATH".to_string(),
+                    observation: ver,
                     action: String::new(),
                 }
             } else {
@@ -72,10 +145,11 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
                     name: "deslop-please".to_string(),
                     level: ProbeLevel::Degraded,
                     observation: "not installed".to_string(),
-                    action: "Install via `cargo install deslop-please --locked` for deep module-cycle and field-leak checks.".to_string(),
+                    action: "Install via `cargo install deslop-please --locked` for v0.3+ multi-language module-cycle, field-leak, and time-in-test checks.".to_string(),
                 }
             }
         });
+        let h_deslopfy = scope.spawn(|| probe_deslopfy(root));
         let h_ra = scope.spawn(|| {
             probe_optional(
                 "rust-analyzer",
@@ -84,8 +158,10 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
                 "rustup component add rust-analyzer",
             )
         });
+        let h_mbx = scope.spawn(|| check_mbx_integration(root));
         let h_wrapper = scope.spawn(|| check_rustc_wrapper_conflict(root));
         let h_worktree = scope.spawn(|| check_worktree_and_build_cache(root));
+        let h_lints = scope.spawn(|| probe_beautifulrust_lints(root));
 
         for handle in [
             h_rustc,
@@ -93,11 +169,23 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
             h_fmt,
             h_clippy,
             h_deny,
+            h_audit,
+            h_geiger,
+            h_llvm_cov,
+            h_careful,
+            h_mutants,
+            h_anneal,
+            h_hakari,
+            h_vet,
             h_machete,
+            h_nextest,
             h_deslop_please,
+            h_deslopfy,
             h_ra,
+            h_mbx,
             h_wrapper,
             h_worktree,
+            h_lints,
         ] {
             if let Ok(item) = handle.join() {
                 checks.push(item);
@@ -132,8 +220,8 @@ pub fn plan_rust_init(root: &Path) -> Vec<InitAction> {
     let candidates = [
         (
             "clippy.toml",
-            "Enforces zero raw boolean parameters while permitting unwrap/expect/print inside unit tests.",
-            "max-fn-params-bools = 0\nallow-unwrap-in-tests = true\nallow-expect-in-tests = true\nallow-print-in-tests = true\n",
+            "BeautifulRust clippy.toml: enforces zero raw boolean parameters while permitting unwrap/expect/panic/dbg/print inside unit tests.",
+            "max-fn-params-bools = 0\nallow-unwrap-in-tests = true\nallow-expect-in-tests = true\nallow-panic-in-tests = true\nallow-dbg-in-tests = true\nallow-print-in-tests = true\n",
             InitExecutable::Regular,
         ),
         (
@@ -181,6 +269,62 @@ pub fn plan_rust_init(root: &Path) -> Vec<InitAction> {
         .collect()
 }
 
+fn probe_beautifulrust_lints(root: &Path) -> DoctorCheck {
+    let manifest_path = root.join("Cargo.toml");
+    let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+        return DoctorCheck {
+            name: "beautifulrust-lints".to_string(),
+            level: ProbeLevel::Healthy,
+            observation: "no root Cargo.toml".to_string(),
+            action: String::new(),
+        };
+    };
+    let has_lints = text.contains("[lints.") || text.contains("[workspace.lints.");
+    if has_lints {
+        DoctorCheck {
+            name: "beautifulrust-lints".to_string(),
+            level: ProbeLevel::Healthy,
+            observation: "Cargo.toml defines [lints] / [workspace.lints]".to_string(),
+            action: String::new(),
+        }
+    } else {
+        DoctorCheck {
+            name: "beautifulrust-lints".to_string(),
+            level: ProbeLevel::Degraded,
+            observation: "Cargo.toml has no [lints] or [workspace.lints] table".to_string(),
+            action: "Run `deslop init --apply` and paste `.deslop/rust-lints.toml` (BeautifulRust lints/lints.toml) into Cargo.toml.".to_string(),
+        }
+    }
+}
+
+fn probe_deslopfy(root: &Path) -> DoctorCheck {
+    if let Some(ver) = probe_tool("cargo-deslopfy", "--version", root) {
+        return DoctorCheck {
+            name: "deslopfy".to_string(),
+            level: ProbeLevel::Healthy,
+            observation: ver,
+            action: String::new(),
+        };
+    }
+    let ok = run_command_bounded("cargo", &["deslopfy", "--help"], root, 3_000)
+        .is_ok_and(|o| o.exit_code == Some(0));
+    if ok {
+        DoctorCheck {
+            name: "deslopfy".to_string(),
+            level: ProbeLevel::Healthy,
+            observation: "available via `cargo deslopfy`".to_string(),
+            action: String::new(),
+        }
+    } else {
+        DoctorCheck {
+            name: "deslopfy".to_string(),
+            level: ProbeLevel::Degraded,
+            observation: "not installed".to_string(),
+            action: "Install via `cargo install deslopfy --locked` (https://github.com/Miki000000/deslopfy) for deterministic AI-slop and bug-prone Rust linting.".to_string(),
+        }
+    }
+}
+
 fn probe_required(cmd: &str, arg: &str, root: &Path, fix: &str) -> DoctorCheck {
     match probe_tool(cmd, arg, root) {
         Some(ver) => DoctorCheck {
@@ -217,58 +361,9 @@ fn probe_optional(cmd: &str, arg: &str, root: &Path, install: &str) -> DoctorChe
     }
 }
 
-fn check_rustc_wrapper_conflict(root: &Path) -> DoctorCheck {
-    let env_val = std::env::var("RUSTC_WRAPPER")
-        .ok()
-        .filter(|s| !s.is_empty());
-    let proj_val = read_rustc_wrapper(&root.join(".cargo/config.toml"));
-    let home_val = std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .and_then(|h| read_rustc_wrapper(&h.join(".cargo/config.toml")));
-
-    match (env_val, proj_val, home_val) {
-        (Some(env_w), Some(proj_w), _) if env_w != proj_w => DoctorCheck {
-            name: "rustc_wrapper".to_string(),
-            level: ProbeLevel::Blocking,
-            observation: format!("conflict: env RUSTC_WRAPPER='{env_w}' vs .cargo/config.toml '{proj_w}'"),
-            action: "Unset RUSTC_WRAPPER in your shell or align .cargo/config.toml so Cargo does not thrash incremental caches.".to_string(),
-        },
-        (_, Some(proj_w), Some(home_w)) if proj_w != home_w => DoctorCheck {
-            name: "rustc_wrapper".to_string(),
-            level: ProbeLevel::Degraded,
-            observation: format!("differs: project '{proj_w}' vs ~/.cargo/config.toml '{home_w}'"),
-            action: "Align build.rustc-wrapper between project and global Cargo config if builds recompile unexpectedly.".to_string(),
-        },
-        (Some(w), _, _) | (_, Some(w), _) | (_, _, Some(w)) => {
-            if !wrapper_executable_exists(&w, root) {
-                DoctorCheck {
-                    name: "rustc_wrapper".to_string(),
-                    level: ProbeLevel::Blocking,
-                    observation: format!("configured '{w}' was not found on PATH"),
-                    action: format!(
-                        "Install `{w}` or unset `RUSTC_WRAPPER` / remove `rustc-wrapper` from Cargo config so `cargo` builds can invoke rustc."
-                    ),
-                }
-            } else {
-                DoctorCheck {
-                    name: "rustc_wrapper".to_string(),
-                    level: ProbeLevel::Healthy,
-                    observation: format!("consistent ({w})"),
-                    action: String::new(),
-                }
-            }
-        }
-        (None, None, None) => DoctorCheck {
-            name: "rustc_wrapper".to_string(),
-            level: ProbeLevel::Healthy,
-            observation: "none configured (clean)".to_string(),
-            action: String::new(),
-        },
-    }
-}
-
 const STARTER_RUST_LINTS_TOML: &str = "\
-# Idiomatic Rust lints starter (paste [lints.*] or [workspace.lints.*] into Cargo.toml)
+# BeautifulRust idiomatic lints starter (https://github.com/morganlinton/BeautifulRust)
+# Paste [lints.*] or [workspace.lints.*] into Cargo.toml (requires rust-version >= 1.81)
 [workspace.lints.rust]
 unsafe_code = \"forbid\"
 unsafe_op_in_unsafe_fn = \"deny\"
@@ -280,6 +375,10 @@ unwrap_used = \"deny\"
 expect_used = \"deny\"
 panic = \"deny\"
 panic_in_result_fn = \"deny\"
+dbg_macro = \"deny\"
+todo = \"deny\"
+unimplemented = \"deny\"
+undocumented_unsafe_blocks = \"deny\"
 allow_attributes = \"deny\"
 allow_attributes_without_reason = \"deny\"
 await_holding_lock = \"deny\"
@@ -287,86 +386,14 @@ fn_params_excessive_bools = \"deny\"
 struct_excessive_bools = \"deny\"
 clone_on_ref_ptr = \"deny\"
 rc_buffer = \"deny\"
+map_err_ignore = \"warn\"
+missing_assert_message = \"warn\"
+exhaustive_enums = \"warn\"
+cast_possible_truncation = \"warn\"
+cast_sign_loss = \"warn\"
+cast_possible_wrap = \"warn\"
+cast_precision_loss = \"warn\"
 string_add = \"warn\"
 missing_errors_doc = \"warn\"
 missing_panics_doc = \"warn\"
 ";
-
-fn wrapper_executable_exists(wrapper: &str, root: &Path) -> bool {
-    let p = Path::new(wrapper);
-    if p.is_absolute() || wrapper.contains('/') {
-        return p.is_file();
-    }
-    probe_tool(wrapper, "--version", root).is_some()
-        || run_command_bounded("which", &[wrapper], root, 2_000)
-            .is_ok_and(|o| o.exit_code == Some(0))
-}
-
-fn check_worktree_and_build_cache(root: &Path) -> DoctorCheck {
-    let worktree_count =
-        run_command_bounded("git", &["worktree", "list", "--porcelain"], root, 3_000)
-            .ok()
-            .filter(|o| o.exit_code == Some(0))
-            .map_or(0, |o| {
-                o.stdout
-                    .lines()
-                    .filter(|l| l.starts_with("worktree "))
-                    .count()
-            });
-    let shared_target = std::env::var("CARGO_TARGET_DIR")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| read_cargo_config_key(&root.join(".cargo/config.toml"), "target-dir"));
-    let kache = probe_tool("kache", "--version", root);
-    let sccache = probe_tool("sccache", "--version", root);
-
-    if worktree_count > 1 && shared_target.is_some() {
-        return DoctorCheck {
-            name: "worktree_cache".to_string(),
-            level: ProbeLevel::Degraded,
-            observation: format!(
-                "{worktree_count} git worktrees share CARGO_TARGET_DIR ({})",
-                shared_target.unwrap_or_default()
-            ),
-            action: "Use per-worktree `target/` dirs and `kache` (`cargo install kache --locked && kache init`) to avoid Cargo file-lock contention and duplicate builds across agent worktrees.".to_string(),
-        };
-    }
-
-    if worktree_count > 1 && kache.is_none() && sccache.is_none() {
-        return DoctorCheck {
-            name: "worktree_cache".to_string(),
-            level: ProbeLevel::Degraded,
-            observation: format!("{worktree_count} git worktrees detected without kache or sccache"),
-            action: "Install `kache` (`cargo install kache --locked && kache init`) to reuse artifacts across agent worktrees via copy-on-write clones.".to_string(),
-        };
-    }
-
-    let cache_note = match (kache, sccache) {
-        (Some(k), _) => format!("kache ready ({k})"),
-        (None, Some(s)) => format!("sccache ready ({s})"),
-        (None, None) => "single-worktree local target/".to_string(),
-    };
-    DoctorCheck {
-        name: "worktree_cache".to_string(),
-        level: ProbeLevel::Healthy,
-        observation: format!("{} worktree(s), {cache_note}", worktree_count.max(1)),
-        action: String::new(),
-    }
-}
-
-fn read_cargo_config_key(path: &Path, target_key: &str) -> Option<String> {
-    let raw = fs::read_to_string(path).ok()?;
-    for line in raw.lines() {
-        let clean = line.split('#').next().unwrap_or("").trim();
-        if let Some((k, v)) = clean.split_once('=')
-            && k.trim() == target_key
-        {
-            return Some(v.trim().trim_matches('"').trim_matches('\'').to_string());
-        }
-    }
-    None
-}
-
-fn read_rustc_wrapper(path: &Path) -> Option<String> {
-    read_cargo_config_key(path, "rustc-wrapper")
-}

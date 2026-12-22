@@ -19,9 +19,27 @@ fn sync_writes_all_harnesses_detects_drift_and_enforces_codex_and_agent_rules() 
 
     let first = sync_harnesses(&root, SyncMode::Write).unwrap();
     assert!(!first.written.is_empty());
+    assert!(root.join(".antigravity-plugin/plugin.json").is_file());
     assert!(root.join("plugin.json").is_file());
+    assert!(root.join("assets/logo.svg").is_file());
+    assert!(root.join("ui/deslop-dashboard.html").is_file());
+    assert!(root.join("mcp_config.json").is_file());
+    assert!(root.join("hooks.json").is_file());
+    assert!(root.join("scripts/antigravity-hook.sh").is_file());
+    assert!(root.join("rules/AGENTS.md").is_file());
+    assert!(root.join("rules/rust-guardrails.md").is_file());
+    assert!(root.join("rules/go-ts-guardrails.md").is_file());
+    assert!(root.join(".agents/rules/deslop-guardrails.md").is_file());
+    assert!(root.join(".agents/skills.json").is_file());
+    assert!(root.join(".agents/agents.json").is_file());
+    let agy_rule = fs::read_to_string(root.join(".agents/rules/deslop-guardrails.md")).unwrap();
+    assert!(agy_rule.starts_with("---\ntrigger: always_on\n"));
+    let rust_rule = fs::read_to_string(root.join("rules/rust-guardrails.md")).unwrap();
+    assert!(rust_rule.contains("trigger: glob"));
     assert!(root.join(".claude-plugin/plugin.json").is_file());
+    assert!(root.join(".codex-plugin/plugin.json").is_file());
     assert!(root.join(".cursor-plugin/plugin.json").is_file());
+    assert!(root.join(".mcp.json").is_file());
     assert!(
         root.join("skills/deslop-router/agents/openai.yaml")
             .is_file()
@@ -42,13 +60,17 @@ fn sync_writes_all_harnesses_detects_drift_and_enforces_codex_and_agent_rules() 
     assert!(root.join("skills/rust-review/SKILL.md").is_file());
     assert!(root.join("skills/rust-port/SKILL.md").is_file());
     assert!(root.join("agents/copy-clarity-reviewer.md").is_file());
+    assert!(root.join("agents/deslop-verifier.md").is_file());
 
-    let reviewer_md = fs::read_to_string(root.join("agents/copy-clarity-reviewer.md")).unwrap();
-    assert!(
-        !reviewer_md.contains("\nmodel:"),
-        "Antigravity skips agents defining Cursor model slugs"
-    );
-    assert!(!AGENTS.is_empty());
+    for agent in AGENTS {
+        let md = fs::read_to_string(root.join(format!("agents/{}.md", agent.slug))).unwrap();
+        assert!(
+            !md.contains("\nmodel:"),
+            "Antigravity skips agents defining Cursor model slugs ({})",
+            agent.slug
+        );
+    }
+    assert!(AGENTS.len() >= 2);
 
     let clean = sync_harnesses(&root, SyncMode::Check).unwrap();
     assert!(clean.in_sync);
@@ -73,4 +95,33 @@ fn sync_writes_all_harnesses_detects_drift_and_enforces_codex_and_agent_rules() 
     assert!(packet.contains("usage text"));
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn antigravity_ui_matches_mcp_catalog_and_hook_modes() {
+    let ui = include_str!("../../../ai/ui/deslop-dashboard.html");
+    for tool in [
+        "deslop_doctor",
+        "deslop_check",
+        "deslop_gate",
+        "deslop_inspect",
+        "deslop_deps",
+        "deslop_ai_sync",
+        "deslop_review_copy",
+        "deslop_selftest",
+        "deslop_crate_context",
+        "deslop_dsm",
+        "deslop_timings",
+        "deslop_rules",
+        "deslop_init",
+        "deslop_hooks_install",
+    ] {
+        assert!(
+            ui.contains(tool),
+            "Antigravity UI must reference real MCP tool `{tool}`"
+        );
+    }
+    assert!(ui.contains("session-start"));
+    assert!(ui.contains("post-edit"));
+    assert!(ui.contains("lines_desc"));
 }

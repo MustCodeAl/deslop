@@ -1,7 +1,9 @@
 #![cfg(test)]
 
-use super::*;
+use std::fs;
 use std::process::Command;
+
+use super::*;
 
 #[test]
 fn scope_classification_distinguishes_prod_from_tests_and_build() {

@@ -2,8 +2,14 @@
 
 use core_contract::types::RuleProbe;
 
-/// Able-to-fail probes covering all 36 Rust D0 rules.
-pub const RUST_PROBES: &[RuleProbe] = &[
+use super::beautiful_rust::{BEAUTIFUL_RUST_PROBES, concat_arrays};
+
+const ALL_RUST_PROBES: [RuleProbe; 47] = concat_arrays(&BASE_RUST_PROBES, &BEAUTIFUL_RUST_PROBES);
+
+/// Able-to-fail probes covering all 47 Rust D0 rules.
+pub const RUST_PROBES: &[RuleProbe] = &ALL_RUST_PROBES;
+
+const BASE_RUST_PROBES: [RuleProbe; 39] = [
     RuleProbe {
         rule_id: "RUST_PROD_UNWRAP",
         bad_files: &[("src/main.rs", "fn f(x: Option<i32>) -> i32 { x.unwrap() }")],
@@ -206,7 +212,7 @@ pub const RUST_PROBES: &[RuleProbe] = &[
         rule_id: "RUST_UNCACHED_REGEX",
         bad_files: &[(
             "src/main.rs",
-            "fn compile_bad(pat: &str) -> bool { Regex::new(pat).is_ok() }\nfn run(s: &str) -> bool { compile_bad(s) }\n",
+            "fn compile_bad() -> bool { Regex::new(\"^[0-9]+$\").is_ok() }\nfn run() -> bool { compile_bad() }\n",
         )],
         good_files: &[(
             "src/main.rs",

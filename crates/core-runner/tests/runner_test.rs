@@ -69,6 +69,7 @@ fn runner_gate_honors_pass_degraded_and_skip_tainting() {
         phase: Phase::PostBuild,
         lang_filter: None,
         skip_steps: Vec::new(),
+        with_steps: Vec::new(),
         fail_fast: FailFastMode::RunAll,
         receipt_path: Some(".deslop/receipt.json".to_string()),
         today_ymd: "2026-12-10".to_string(),

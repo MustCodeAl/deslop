@@ -188,7 +188,7 @@ pub struct VerificationReceipt {
     /// Steps that passed cleanly.
     #[serde(default)]
     pub verified_steps: Vec<String>,
-    /// Steps that failed.
+    /// Steps that exited non-zero or timed out during the gate run.
     #[serde(default)]
     pub failed_steps: Vec<String>,
     /// Steps degraded due to missing optional external tools.
@@ -252,6 +252,10 @@ pub struct RepoConfig {
     pub wire_client_dirs: Vec<String>,
     /// Mutually exclusive Cargo feature selection passed to `cargo clippy` / `test` / `doc`.
     pub rust_feature_selection: RustFeatureSelection,
+    /// Optional deep Rust verification tools enabled in `deslop gate`/`pre-pr` (`audit`, `geiger`, `llvm-cov`, `careful`, `mutants`).
+    pub rust_deep_checks: Vec<String>,
+    /// Optional minimum line-coverage percentage (`1..=100`) enforced via `cargo llvm-cov --fail-under-lines`.
+    pub rust_min_coverage_lines: Option<u8>,
     /// Optional strictly lower-triangular TypeScript directory layer order (e.g. `["domain", "app", "ui"]`).
     pub ts_layer_order: Vec<String>,
     /// Optional TypeScript/TLA+ spec paths checked by `tla-ts` on `pre-pr` (in addition to auto-discovered `*.tla.ts` and `*.tla`+`.cfg`).
@@ -284,6 +288,8 @@ impl Default for RepoConfig {
             wire_dto_types: Vec::new(),
             wire_client_dirs: Vec::new(),
             rust_feature_selection: RustFeatureSelection::Default,
+            rust_deep_checks: Vec::new(),
+            rust_min_coverage_lines: None,
             ts_layer_order: Vec::new(),
             ts_tla_specs: Vec::new(),
             custom_rules: Vec::new(),
