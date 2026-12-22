@@ -7,25 +7,7 @@ pub use probes::RUST_PROBES;
 use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 use core_scanner::walker::ScannedFile;
 
-use beautiful_rust::BEAUTIFUL_RUST_RULES;
-
-pub(super) const fn concat_arrays<T: Copy, const A: usize, const B: usize, const N: usize>(
-    a: &[T; A],
-    b: &[T; B],
-) -> [T; N] {
-    let mut out = [a[0]; N];
-    let mut i = 0;
-    while i < A {
-        out[i] = a[i];
-        i += 1;
-    }
-    let mut j = 0;
-    while j < B {
-        out[A + j] = b[j];
-        j += 1;
-    }
-    out
-}
+use beautiful_rust::{BEAUTIFUL_RUST_RULES, concat_arrays};
 
 const ALL_RUST_RULES: [RuleSpec; 47] = concat_arrays(&BASE_RUST_RULES, &BEAUTIFUL_RUST_RULES);
 

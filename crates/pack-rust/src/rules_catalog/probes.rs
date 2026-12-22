@@ -2,8 +2,7 @@
 
 use core_contract::types::RuleProbe;
 
-use super::beautiful_rust::BEAUTIFUL_RUST_PROBES;
-use super::concat_arrays;
+use super::beautiful_rust::{BEAUTIFUL_RUST_PROBES, concat_arrays};
 
 const ALL_RUST_PROBES: [RuleProbe; 47] = concat_arrays(&BASE_RUST_PROBES, &BEAUTIFUL_RUST_PROBES);
 

@@ -6,7 +6,6 @@ use core_ratchet::reason::validate_reason;
 use core_scanner::rules::extract_reason_attr;
 use core_scanner::walker::{ScannedFile, read_file_text};
 
-use super::checks::{collect_until_balanced, extract_attr_lint_tokens, has_panicking_expect_call};
 use crate::strip::{StrippedLine, has_method_call, has_word};
 
 /// Collects relative file paths and directory prefixes referenced exclusively via
@@ -107,6 +106,77 @@ pub(crate) fn is_lazy_static_init_line(stripped: &[StrippedLine], idx: usize) ->
         if t.ends_with(';') && !t.contains("let ") {
             break;
         }
+    }
+    false
+}
+
+pub(crate) fn collect_until_balanced(
+    lines: &[StrippedLine],
+    start: usize,
+    max_lines: usize,
+) -> (String, usize) {
+    let mut joined = String::new();
+    let mut depth = 0isize;
+    let mut end_idx = start;
+    for (offset, l) in lines.iter().enumerate().skip(start).take(max_lines) {
+        end_idx = offset;
+        joined.push(' ');
+        joined.push_str(l.code.trim());
+        depth += isize::try_from(l.code.matches('(').count()).unwrap_or(0);
+        depth -= isize::try_from(l.code.matches(')').count()).unwrap_or(0);
+        if depth <= 0 && l.code.contains(')') {
+            break;
+        }
+    }
+    (joined, end_idx)
+}
+
+/// Extracts exact lint identifiers inside `#[allow(...)]` or `#[expect(...)]`, ignoring `reason = ...`.
+pub(crate) fn extract_attr_lint_tokens(stripped_span: &str) -> Vec<String> {
+    let Some(open) = stripped_span.find('(') else {
+        return Vec::new();
+    };
+    let Some(close) = stripped_span.rfind(')') else {
+        return Vec::new();
+    };
+    if close <= open {
+        return Vec::new();
+    }
+    stripped_span[open + 1..close]
+        .split(',')
+        .filter_map(|part| {
+            let trimmed = part.trim();
+            if trimmed.is_empty() || trimmed.contains('=') {
+                return None;
+            }
+            let normalized: String = trimmed.split_whitespace().collect();
+            if normalized.is_empty() {
+                None
+            } else {
+                Some(normalized)
+            }
+        })
+        .collect()
+}
+
+fn has_panicking_expect_call(code: &str) -> bool {
+    let needle = ".expect";
+    let mut from = 0usize;
+    while let Some(rel) = code[from..].find(needle) {
+        let after = from + rel + needle.len();
+        let rest = code[after..].trim_start();
+        if let Some(after_paren) = rest.strip_prefix('(') {
+            let inner = after_paren.trim_start();
+            let is_zero_arg = inner.starts_with(')');
+            let is_char_arg = inner.strip_prefix("''").is_some_and(|tail| {
+                let t = tail.trim_start();
+                t.starts_with(')') || t.starts_with(',')
+            });
+            if !is_zero_arg && !is_char_arg {
+                return true;
+            }
+        }
+        from += rel + 1;
     }
     false
 }

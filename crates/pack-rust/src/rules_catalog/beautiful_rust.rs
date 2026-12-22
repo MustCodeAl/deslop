@@ -2,6 +2,25 @@
 
 use core_contract::types::{Lang, Layer, RuleProbe, RuleSpec, Severity};
 
+/// Compile-time concatenation helper shared by `RUST_RULES` and `RUST_PROBES`.
+pub(super) const fn concat_arrays<T: Copy, const A: usize, const B: usize, const N: usize>(
+    a: &[T; A],
+    b: &[T; B],
+) -> [T; N] {
+    let mut out = [a[0]; N];
+    let mut i = 0;
+    while i < A {
+        out[i] = a[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < B {
+        out[A + j] = b[j];
+        j += 1;
+    }
+    out
+}
+
 /// The 8 BeautifulRust static D0 rules appended to `RUST_RULES`.
 pub(super) const BEAUTIFUL_RUST_RULES: [RuleSpec; 8] = [
     RuleSpec {

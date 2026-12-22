@@ -8,7 +8,9 @@ use core_ratchet::reason::validate_reason;
 use core_scanner::rules::extract_reason_attr;
 use core_scanner::walker::ScannedFile;
 
-use super::test_mods::extract_safety_justification;
+use super::test_mods::{
+    collect_until_balanced, extract_attr_lint_tokens, extract_safety_justification,
+};
 use crate::rules_catalog::make_finding;
 use crate::strip::{StrippedLine, has_method_call, has_word};
 
@@ -112,83 +114,10 @@ pub(crate) fn has_unsafe_token(code: &str) -> bool {
         || after.starts_with("extern")
 }
 
-pub(crate) fn collect_until_balanced(
-    lines: &[StrippedLine],
-    start: usize,
-    max_lines: usize,
-) -> (String, usize) {
-    let mut joined = String::new();
-    let mut depth = 0isize;
-    let mut end_idx = start;
-    for (offset, l) in lines.iter().enumerate().skip(start).take(max_lines) {
-        end_idx = offset;
-        joined.push(' ');
-        joined.push_str(l.code.trim());
-        depth += isize::try_from(l.code.matches('(').count()).unwrap_or(0);
-        depth -= isize::try_from(l.code.matches(')').count()).unwrap_or(0);
-        if depth <= 0 && l.code.contains(')') {
-            break;
-        }
-    }
-    (joined, end_idx)
-}
-
-/// Extracts exact lint identifiers inside `#[allow(...)]` or `#[expect(...)]`, ignoring `reason = ...`.
-pub(crate) fn extract_attr_lint_tokens(stripped_span: &str) -> Vec<String> {
-    let Some(open) = stripped_span.find('(') else {
-        return Vec::new();
-    };
-    let Some(close) = stripped_span.rfind(')') else {
-        return Vec::new();
-    };
-    if close <= open {
-        return Vec::new();
-    }
-    stripped_span[open + 1..close]
-        .split(',')
-        .filter_map(|part| {
-            let trimmed = part.trim();
-            if trimmed.is_empty() || trimmed.contains('=') {
-                return None;
-            }
-            let normalized: String = trimmed.split_whitespace().collect();
-            if normalized.is_empty() {
-                None
-            } else {
-                Some(normalized)
-            }
-        })
-        .collect()
-}
-
 fn contains_broad_allow_group(stripped_span: &str) -> bool {
     extract_attr_lint_tokens(stripped_span)
         .iter()
         .any(|tok| BROAD_ALLOW_GROUPS.contains(&tok.as_str()))
-}
-
-/// Checks whether `.expect(...)` takes a panicking message argument, ignoring zero-arg
-/// assertion builders (`.expect()`) and single-char parser combinators (`.expect(']')`).
-pub(crate) fn has_panicking_expect_call(code: &str) -> bool {
-    let needle = ".expect";
-    let mut from = 0usize;
-    while let Some(rel) = code[from..].find(needle) {
-        let after = from + rel + needle.len();
-        let rest = code[after..].trim_start();
-        if let Some(after_paren) = rest.strip_prefix('(') {
-            let inner = after_paren.trim_start();
-            let is_zero_arg = inner.starts_with(')');
-            let is_char_arg = inner.strip_prefix("''").is_some_and(|tail| {
-                let t = tail.trim_start();
-                t.starts_with(')') || t.starts_with(',')
-            });
-            if !is_zero_arg && !is_char_arg {
-                return true;
-            }
-        }
-        from += rel + 1;
-    }
-    false
 }
 
 pub(crate) fn collect_fn_signature(lines: &[StrippedLine], start: usize) -> Option<String> {
